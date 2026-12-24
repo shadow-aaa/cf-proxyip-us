@@ -104,6 +104,8 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 | `ipdb.api.030101.xyz/?type=proxy` | 文本 | 纯 IPv4 列表，无地区标记、默认端口 443；全部进入候选，由检测接口判定地区 |
 | `ProxyIP.US.CMLiussss.net` | 域名 A 记录 | 带 US 地区提示 |
 | `ProxyIP.{JP,HK,KR,SE,NL,FI,GB}.CMLiussss.net` | 域名 | 地区不在 `PROXYIP_TARGET_COUNTRIES` 内时**直接跳过**，不占检测预算（US/SG/DE 已是目标地区） |
+| `us-proxyip.bestcf.eu.cc`、`de-proxyip.bestcf.eu.cc`、`sg-proxyip.bestcf.eu.cc` | 域名 A 记录 | 从主机名前缀得到 US / DE / SG 地区提示；每个域名可能返回多条 A 记录 |
+| `sjc.o00o.ooo`、`pyip.ygkkk.dpdns.org`、`bpb.yousef.isegaro.com`、`ip.111000.de5.net` | 域名 A 记录 | 没有地区提示；当前 `pyip.ygkkk.dpdns.org` 解析到 Cloudflare 官方 IP，会被过滤 |
 | `cdn.xn--b6gac.eu.org`、`cdn-all.xn--b6gac.eu.org` | 域名 | 没有地区信息 |
 | `edgetunnel.anycast.eu.org`、`ts.hpc.tw`、`bestproxy.onecf.eu.org` | 域名 | 保留在配置里，但近期没有 A 记录，`full.json` 的来源统计会记 `no A record` |
 | `allowlist.txt` / `denylist.txt` | 手动 | 临时加入 / 排除，格式 `1.2.3.4`、`1.2.3.4:443`、`1.2.3.4:443#SG` |
@@ -117,7 +119,7 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 
 1. 当前主 IP
 2. 近 8 次检测内成功过的 IP（来自 `docs/ip_history.json`）
-3. 带目标地区提示的 IP（`#SG` / `#DE` / `#US` 或 `ProxyIP.SG.*` / `ProxyIP.DE.*` / `ProxyIP.US.*`）
+3. 带目标地区提示的 IP（`#SG` / `#DE` / `#US` 或 `ProxyIP.SG.*` / `ProxyIP.DE.*` / `ProxyIP.US.*` / `us-proxyip.*` / `de-proxyip.*` / `sg-proxyip.*`）
 4. 其余按 `sha256(UTC日期|IP)` 排序：每天换一批，几天内能把整个池子轮一遍
 
 > 2026-10 之前是按 IP 字符串排序后截断，每轮都会固定丢掉 `216.x` 之后约 30% 的地址段。

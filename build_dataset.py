@@ -46,6 +46,14 @@ PROXYIP_DOMAIN_SOURCES = [
             "cdn.xn--b6gac.eu.org",
             "cdn-all.xn--b6gac.eu.org",
             "bestproxy.onecf.eu.org",
+            # us-/de-/sg- 前缀由 domain_region_hint 提取为对应地区提示。
+            "us-proxyip.bestcf.eu.cc",
+            "de-proxyip.bestcf.eu.cc",
+            "sg-proxyip.bestcf.eu.cc",
+            "sjc.o00o.ooo",
+            "pyip.ygkkk.dpdns.org",
+            "bpb.yousef.isegaro.com",
+            "ip.111000.de5.net",
         ],
     },
 ]
@@ -346,10 +354,14 @@ def collect_candidates() -> tuple[list[dict], list[dict]]:
 
 
 def domain_region_hint(domain: str) -> str | None:
-    """ProxyIP.US.CMLiussss.net -> US；其他域名无地区信息。"""
-    parts = domain.split(".")
-    if len(parts) >= 4 and parts[0].lower() == "proxyip" and len(parts[1]) == 2 and parts[1].isalpha():
+    """ProxyIP.US.CMLiussss.net / us-proxyip.bestcf.eu.cc -> US；其他域名无地区信息。"""
+    parts = domain.lower().split(".")
+    if len(parts) >= 4 and parts[0] == "proxyip" and len(parts[1]) == 2 and parts[1].isalpha():
         return parts[1].upper()
+    if len(parts) >= 3 and parts[0].endswith("-proxyip"):
+        prefix = parts[0][: -len("-proxyip")]
+        if len(prefix) == 2 and prefix.isalpha():
+            return prefix.upper()
     return None
 
 

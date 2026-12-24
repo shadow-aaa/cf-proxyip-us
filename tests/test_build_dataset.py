@@ -617,7 +617,26 @@ class RegressionP0Test(unittest.TestCase):
     def test_non_target_region_domains_are_detected(self) -> None:
         self.assertEqual(build_dataset.domain_region_hint("ProxyIP.SG.CMLiussss.net"), "SG")
         self.assertEqual(build_dataset.domain_region_hint("ProxyIP.US.CMLiussss.net"), "US")
+        self.assertEqual(build_dataset.domain_region_hint("us-proxyip.bestcf.eu.cc"), "US")
+        self.assertEqual(build_dataset.domain_region_hint("de-proxyip.bestcf.eu.cc"), "DE")
+        self.assertEqual(build_dataset.domain_region_hint("sg-proxyip.bestcf.eu.cc"), "SG")
         self.assertIsNone(build_dataset.domain_region_hint("ts.hpc.tw"))
+        self.assertIsNone(build_dataset.domain_region_hint("sjc.o00o.ooo"))
+        domains = {
+            domain
+            for source in build_dataset.PROXYIP_DOMAIN_SOURCES
+            for domain in source["domains"]
+        }
+        for domain in (
+            "us-proxyip.bestcf.eu.cc",
+            "de-proxyip.bestcf.eu.cc",
+            "sg-proxyip.bestcf.eu.cc",
+            "sjc.o00o.ooo",
+            "pyip.ygkkk.dpdns.org",
+            "bpb.yousef.isegaro.com",
+            "ip.111000.de5.net",
+        ):
+            self.assertIn(domain, domains)
 
     def test_asn_cap_never_drops_current_ip(self) -> None:
         items = [make_item(f"10.0.0.{i}") for i in range(1, 6)]  # 同 ASN=1
