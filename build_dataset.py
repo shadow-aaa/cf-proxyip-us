@@ -860,24 +860,24 @@ class E2EWebSocket:
         self.sock.settimeout(timeout)
         key = base64.b64encode(os.urandom(16)).decode()
         req = (
-            "GET %s HTTP/1.1\r\n"
-            "Host: %s\r\n"
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host}\r\n"
             "Upgrade: websocket\r\n"
             "Connection: Upgrade\r\n"
-            "Sec-WebSocket-Key: %s\r\n"
-            "Sec-WebSocket-Version: 13\r\n\r\n" % (path, host, key)
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
         )
         self.sock.sendall(req.encode())
         buf = b""
         while b"\r\n\r\n" not in buf:
             chunk = self.sock.recv(4096)
             if not chunk:
-                raise IOError("ws handshake: connection closed")
+                raise OSError("ws handshake: connection closed")
             buf += chunk
         head, rest = buf.split(b"\r\n\r\n", 1)
         first = head.split(b"\r\n")[0].decode("latin1", "ignore")
         if " 101" not in first:
-            raise IOError("ws handshake failed: " + first[:80])
+            raise OSError("ws handshake failed: " + first[:80])
         self._buf = rest
 
     def _read(self, n: int):
@@ -999,10 +999,10 @@ class E2ETunnel:
             try:
                 self.obj.do_handshake()
                 break
-            except ssl.SSLWantReadError:
+            except ssl.SSLWantReadError as exc:
                 self._flush()
                 if not self._feed():
-                    raise IOError("tunnel closed during tls handshake")
+                    raise OSError("tunnel closed during tls handshake") from exc
         self._flush()
 
     def send(self, data: bytes) -> None:
@@ -1013,10 +1013,10 @@ class E2ETunnel:
                 view = view[n:]
             except ssl.SSLWantWriteError:
                 self._flush()
-            except ssl.SSLWantReadError:
+            except ssl.SSLWantReadError as exc:
                 self._flush()
                 if not self._feed():
-                    raise IOError("tunnel closed while writing")
+                    raise OSError("tunnel closed while writing") from exc
         self._flush()
 
     def recv(self, n: int = 65536) -> bytes:
@@ -1041,13 +1041,15 @@ def e2e_test_one(proxyip: str, worker_host: str, target: str, timeout: float, uu
     t0 = time.monotonic()
     ws = None
     try:
-        ws = E2EWebSocket(worker_host, "/?proxyip=%s&%s" % (proxyip, E2E_ED_PARAM), timeout)
+        ws = E2EWebSocket(worker_host, f"/?proxyip={proxyip}&{E2E_ED_PARAM}", timeout)
         ws.send(e2e_vless_header(uuid_str, target, 443))
         tunnel = E2ETunnel(ws, target)
         tunnel.handshake()
-        req = ("GET / HTTP/1.1\r\nHost: %s\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-               "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n"
-               "Accept: */*\r\nConnection: close\r\n\r\n" % target)
+        req = (
+            f"GET / HTTP/1.1\r\nHost: {target}\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n"
+            "Accept: */*\r\nConnection: close\r\n\r\n"
+        )
         tunnel.send(req.encode())
         resp = b""
         deadline = time.monotonic() + timeout
@@ -1068,9 +1070,9 @@ def e2e_test_one(proxyip: str, worker_host: str, target: str, timeout: float, uu
         if "error code: 1034" in text:
             return _e2e_result(proxyip, "1034", time.monotonic() - t0, colo, "HTTP " + status)
         return _e2e_result(proxyip, "OK", time.monotonic() - t0, colo, "HTTP " + status)
-    except socket.timeout:
+    except TimeoutError:
         return _e2e_result(proxyip, "timeout", time.monotonic() - t0)
-    except (OSError, IOError) as exc:
+    except OSError as exc:
         msg = str(exc)
         verdict = "ws-fail" if "handshake failed" in msg else "conn-err"
         return _e2e_result(proxyip, verdict, time.monotonic() - t0, note=msg[:60])
