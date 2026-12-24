@@ -83,6 +83,35 @@ class BuildDatasetLogicTest(unittest.TestCase):
         self.assertLess(build_dataset.rank_key(cmliu), build_dataset.rank_key(fallback))
         self.assertGreater(cmliu["stable_score"], fallback["stable_score"])
 
+    def test_dns_representatives_keep_sg_selected_when_not_published(self) -> None:
+        sg = make_item("1.1.1.1", country="SG", colo="SIN", latency=10)
+        de_current = make_item("2.2.2.2", country="DE", colo="FRA", latency=500)
+        de_fast = make_item("2.2.2.3", country="DE", colo="FRA", latency=10)
+        us = make_item("3.3.3.3", country="US", colo="IAD", latency=30)
+        valid = [sg, de_current, de_fast, us]
+
+        all_off, published_off = build_dataset.select_dns_representatives(valid, de_current, include_sg=False)
+        self.assertEqual(all_off["SG"]["ip"], "1.1.1.1")
+        self.assertEqual(published_off["DE"]["ip"], "2.2.2.2")  # 当前主 IP 沿用，不因更快的同国候选而抖动
+        self.assertEqual(set(published_off), {"DE", "US"})
+        self.assertEqual([r["country"] for r in build_dataset.build_dns_records(published_off, de_current)], ["DE", "US"])
+
+        all_on, published_on = build_dataset.select_dns_representatives(valid, de_current, include_sg=True)
+        self.assertEqual(all_on["SG"]["ip"], "1.1.1.1")
+        self.assertEqual([r["content"] for r in build_dataset.build_dns_records(published_on, de_current)],
+                         ["2.2.2.2", "3.3.3.3", "1.1.1.1"])
+
+        _, published_us_primary = build_dataset.select_dns_representatives(valid, us, include_sg=True)
+        self.assertEqual([r["country"] for r in build_dataset.build_dns_records(published_us_primary, us)], ["US", "DE", "SG"])
+
+    def test_degraded_current_stays_in_dns_until_failover_threshold(self) -> None:
+        current = make_item("2.2.2.9", country="DE", colo="FRA")
+        us = make_item("3.3.3.3", country="US", colo="IAD")
+        all_reps, published = build_dataset.select_dns_representatives([us], current, include_sg=False)
+        self.assertEqual(all_reps["DE"]["ip"], "2.2.2.9")
+        self.assertEqual([(r["country"], r["content"]) for r in build_dataset.build_dns_records(published, current)],
+                         [("DE", "2.2.2.9"), ("US", "3.3.3.3")])
+
     def test_diverse_candidates_limits_asn(self) -> None:
         current = {"ip": "10.0.0.1", "risk": {"asn": 1}}
         items = [
@@ -726,7 +755,7 @@ class ScrubPublishedTest(unittest.TestCase):
         self.assertEqual(enriched["risk"]["exit_colo"], "SIN")
         self.assertEqual(enriched["risk"]["candidate_colo"], "IAD")
 
-    def test_write_outputs_writes_sg_de_lists_and_not_us(self) -> None:
+    def test_write_outputs_writes_sg_de_us_lists_and_dns_toggle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             docs = Path(tmp) / "docs"
             saved = {"DOCS": build_dataset.DOCS, "IP_HISTORY_PATH": build_dataset.IP_HISTORY_PATH}
@@ -740,21 +769,37 @@ class ScrubPublishedTest(unittest.TestCase):
 
             sg = make_item("1.1.1.1", country="SG", colo="SIN")
             de = make_item("2.2.2.2", country="DE", colo="FRA")
+            us = make_item("3.3.3.3", country="US", colo="IAD")
             out = {
-                "valid_ips": [sg, de],
+                "valid_ips": [sg, de, us],
                 "summary": {"checked_at": "2026-12-24T00:00:00+00:00"},
                 "all_results": [],
             }
-            build_dataset.write_outputs(out, sg, {"current_ip": "1.1.1.1"}, [])
+            build_dataset.write_outputs(out, de, {"current_ip": "2.2.2.2"}, [], include_sg=False)
 
             self.assertEqual((docs / "sg.txt").read_text(encoding="utf-8"), "1.1.1.1\n")
             self.assertEqual((docs / "de.txt").read_text(encoding="utf-8"), "2.2.2.2\n")
-            self.assertTrue((docs / "all.txt").exists())
-            self.assertFalse((docs / "us.txt").exists())
+            self.assertEqual((docs / "us.txt").read_text(encoding="utf-8"), "3.3.3.3\n")
+            self.assertEqual((docs / "all.txt").read_text(encoding="utf-8").splitlines(), ["1.1.1.1", "2.2.2.2", "3.3.3.3"])
+            records = json.loads((docs / "dns-records.json").read_text(encoding="utf-8"))
+            self.assertEqual([(r["country"], r["content"]) for r in records], [("DE", "2.2.2.2"), ("US", "3.3.3.3")])
+            state = json.loads((docs / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["selected_by_country"], {"DE": "2.2.2.2", "US": "3.3.3.3", "SG": "1.1.1.1"})
+            self.assertEqual(state["dns_ips"], ["2.2.2.2", "3.3.3.3"])
+            self.assertFalse(state["dns_include_sg"])
             manifest = json.loads((docs / "kv-manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["sg_txt"], "docs/sg.txt")
             self.assertEqual(manifest["de_txt"], "docs/de.txt")
-            self.assertNotIn("us_txt", manifest)
+            self.assertEqual(manifest["us_txt"], "docs/us.txt")
+
+            build_dataset.write_outputs(out, de, {"current_ip": "2.2.2.2"}, [], include_sg=True)
+            records = json.loads((docs / "dns-records.json").read_text(encoding="utf-8"))
+            self.assertEqual([(r["country"], r["content"]) for r in records],
+                             [("DE", "2.2.2.2"), ("US", "3.3.3.3"), ("SG", "1.1.1.1")])
+            state = json.loads((docs / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["selected_by_country"]["SG"], "1.1.1.1")
+            self.assertEqual(state["dns_ips"], ["2.2.2.2", "3.3.3.3", "1.1.1.1"])
+            self.assertTrue(state["dns_include_sg"])
 
 
 class E2EFilterTest(unittest.TestCase):

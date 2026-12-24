@@ -15,7 +15,7 @@ DATA_FILES = [
     "docs/all.txt", "docs/base64.txt", "docs/best.txt", "docs/current.json", "docs/current.txt",
     "docs/dns-records.json", "docs/full.json", "docs/history.json", "docs/ip_history.json",
     "docs/kv-manifest.json", "docs/standby.txt", "docs/state.json", "docs/top5.txt", "docs/sg.txt",
-    "docs/de.txt", "docs/v2ray.txt",
+    "docs/de.txt", "docs/us.txt", "docs/v2ray.txt",
 ]
 
 

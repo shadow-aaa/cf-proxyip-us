@@ -50,7 +50,13 @@ def main() -> None:
     assert_true(state.get("current_ip") == current, "state current_ip does not match current.txt")
     assert_true(current_json.get("current", {}).get("ip") == current, "current.json does not match current.txt")
     assert_true(full.get("summary", {}).get("current_ip") == current, "full.json summary current_ip does not match current.txt")
-    assert_true(len(dns_records) == 1 and dns_records[0].get("content") == current, "dns-records.json must contain exactly one current IP")
+    dns_ips_expected = [str(record.get("content") or "") for record in dns_records]
+    assert_true(len(dns_records) in (2, 3), "dns-records.json must contain 2 or 3 IPs")
+    assert_true(len(dns_ips_expected) == len(set(dns_ips_expected)) and all(dns_ips_expected), "dns-records.json contains duplicates or empty IPs")
+    assert_true(current in dns_ips_expected, "dns-records.json must contain the current primary IP")
+    dns_countries = {str(record.get("country") or (record.get("risk") or {}).get("country") or "").upper() for record in dns_records}
+    assert_true({"DE", "US"} <= dns_countries, f"dns-records.json must contain a DE and a US IP: {sorted(dns_countries)}")
+    assert_true(dns_countries <= {"DE", "US", "SG"}, f"dns-records.json contains unexpected countries: {sorted(dns_countries)}")
 
     country = (current_json.get("current", {}).get("risk", {}).get("country") or "").upper()
     degraded = state.get("status") == "degraded" and int(state.get("failure_count") or 0) < int(state.get("failover_threshold") or 2)
@@ -64,16 +70,24 @@ def main() -> None:
     bad_standby = [(x.get("ip"), x.get("risk", {}).get("country")) for x in standby if (x.get("risk", {}).get("country") or "").upper() not in TARGET_COUNTRIES]
     assert_true(not bad_standby, f"standby contains non-target countries: {bad_standby[:5]}")
 
-    # DNS resolution check
-    resolved = dns_ips()
-    assert_true(resolved == [current], f"DNS must resolve to exactly current IP: {resolved} != {[current]}")
+    # DNS resolution check (multi A: DE + US, optionally SG)
+    expected_dns = sorted(dns_ips_expected)
+    resolved: list[str] = []
+    for attempt in range(1, 7):
+        resolved = dns_ips()
+        if resolved == expected_dns:
+            break
+        if attempt < 6:
+            print(f"  DNS resolution attempt {attempt}/6: got {resolved}, want {expected_dns}", flush=True)
+            time.sleep(10)
+    assert_true(resolved == expected_dns, f"DNS must resolve to exactly the published IPs: {resolved} != {expected_dns}")
 
     # Live endpoint checks (using HMAC token)
     status, body = fetch(f"{LIST_DOMAIN}/current.txt?r={int(time.time())}", token)
     assert_true(status == 200 and body.strip() == current, f"live current.txt mismatch: {status} {body[:120]}")
 
-    # Country list endpoints: all.txt is the SG+DE union; sg.txt/de.txt are per-country subsets.
-    for path, filename in (("/all.txt", "docs/all.txt"), ("/sg.txt", "docs/sg.txt"), ("/de.txt", "docs/de.txt")):
+    # Country list endpoints: all.txt is the SG+DE+US union; sg.txt/de.txt/us.txt are per-country subsets.
+    for path, filename in (("/all.txt", "docs/all.txt"), ("/sg.txt", "docs/sg.txt"), ("/de.txt", "docs/de.txt"), ("/us.txt", "docs/us.txt")):
         status, body = fetch(f"{LIST_DOMAIN}{path}?r={int(time.time())}", token)
         expected = [x.strip() for x in Path(filename).read_text(encoding="utf-8").splitlines() if x.strip()]
         live = [x.strip() for x in body.splitlines() if x.strip()]
@@ -109,7 +123,7 @@ def main() -> None:
     assert_true(status_noauth == 403, f"Unauthenticated request should be rejected but got HTTP {status_noauth}")
 
     # KV consistency check
-    kv_checks = [("current_txt", "docs/current.txt"), ("sg_txt", "docs/sg.txt"), ("de_txt", "docs/de.txt")]
+    kv_checks = [("current_txt", "docs/current.txt"), ("sg_txt", "docs/sg.txt"), ("de_txt", "docs/de.txt"), ("us_txt", "docs/us.txt")]
     for key, filename in kv_checks:
         try:
             kv_value = kv_get(key)

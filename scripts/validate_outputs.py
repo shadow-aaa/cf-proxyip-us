@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 TARGET_COUNTRIES = {x.strip().upper() for x in os.environ.get("PROXYIP_TARGET_COUNTRIES", "US").split(",") if x.strip()}
 PROXYIP_RECORD_NAME = os.environ.get("PROXYIP_RECORD_NAME", "proxyip.leilaomi.cc.cd")
+DNS_INCLUDE_SG = os.environ.get("PROXYIP_DNS_INCLUDE_SG", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def read_json(name: str):
@@ -38,6 +39,7 @@ def main() -> None:
     all_ips = read_lines("all.txt")
     sg_ips = read_lines("sg.txt")
     de_ips = read_lines("de.txt")
+    us_ips = read_lines("us.txt")
     top5 = read_lines("top5.txt")
     standby_lines = read_lines("standby.txt")
     full = read_json("full.json")
@@ -53,7 +55,7 @@ def main() -> None:
     require(len(all_ips) == len(set(all_ips)), "docs/all.txt contains duplicate IPs")
     for index, ip in enumerate(all_ips, 1):
         require_ipv4(ip, f"all.txt line {index}")
-    for filename, ips in (("sg.txt", sg_ips), ("de.txt", de_ips)):
+    for filename, ips in (("sg.txt", sg_ips), ("de.txt", de_ips), ("us.txt", us_ips)):
         require(len(ips) == len(set(ips)), f"docs/{filename} contains duplicate IPs")
         for index, ip in enumerate(ips, 1):
             require_ipv4(ip, f"{filename} line {index}")
@@ -75,14 +77,15 @@ def main() -> None:
             item.get("ip") for item in valid_ips
             if (item.get("risk", {}).get("country") or "").upper() == country
         ]
-        for country in ("SG", "DE")
+        for country in ("SG", "DE", "US")
     }
     require(sg_ips == expected_by_country["SG"], "docs/sg.txt does not match valid_ips filtered by SG")
     require(de_ips == expected_by_country["DE"], "docs/de.txt does not match valid_ips filtered by DE")
-    if TARGET_COUNTRIES and TARGET_COUNTRIES <= {"SG", "DE"}:
+    require(us_ips == expected_by_country["US"], "docs/us.txt does not match valid_ips filtered by US")
+    if TARGET_COUNTRIES and TARGET_COUNTRIES <= {"SG", "DE", "US"}:
         require(
-            len(all_ips) == len(sg_ips) + len(de_ips),
-            "docs/all.txt must equal the union of sg.txt and de.txt when targets are SG/DE",
+            len(all_ips) == len(sg_ips) + len(de_ips) + len(us_ips),
+            "docs/all.txt must equal the union of sg.txt, de.txt and us.txt when targets are SG/DE/US",
         )
 
     require("latency_metric" in summary, "full.json summary is missing latency_metric")
@@ -118,20 +121,80 @@ def main() -> None:
             bad_countries.append((item.get("ip"), country))
     require(not bad_countries, f"valid_ips contains non-target countries: {bad_countries[:5]}")
 
-    require(len(dns_records) == 1, "dns-records.json must contain exactly one DNS record")
-    record = dns_records[0]
-    require(record.get("type") == "A", "dns-records.json record must be A")
-    require(record.get("content") == current, "dns-records.json content must match current.txt")
-    require(record.get("proxied") is False, "dns-records.json record must be DNS-only/proxied=false")
-    require(record.get("ttl") == 300, "dns-records.json ttl must be 300")
-    require(PROXYIP_RECORD_NAME.split(".")[0] in {record.get("name"), PROXYIP_RECORD_NAME}, "dns-records.json name does not align with PROXYIP_RECORD_NAME")
+    degraded = (
+        state.get("status") == "degraded"
+        and int(state.get("failure_count") or 0) < int(state.get("failover_threshold") or 2)
+    )
+    current_json_item = current_json.get("current") or {}
+    current_item = next((item for item in valid_ips if item.get("ip") == current), {})
+    current_country = (
+        (current_item.get("risk") or {}).get("country")
+        or (current_json_item.get("risk") or {}).get("country")
+        or ""
+    ).upper()
+    require(current_country in {"DE", "US"}, f"current primary IP must be DE or US, got {current_country!r}")
+
+    selected = state.get("selected_by_country")
+    require(isinstance(selected, dict), "state.json is missing selected_by_country")
+    for country, ips in (("SG", sg_ips), ("DE", de_ips), ("US", us_ips)):
+        if ips:
+            selected_ip = selected.get(country)
+            if selected_ip in ips:
+                continue
+            # 主 IP 本轮验证失败但仍未到 failover 阈值时，会不在 valid_ips/all.txt 里，
+            # 此时允许它继续作为本国 DNS 代表，等 failure_count 推进后再切换。
+            require(
+                degraded and country == current_country and selected_ip == current,
+                f"state.json selected_by_country[{country!r}] must be a selected {country} IP "
+                "(SG stays selected even when omitted from DNS)",
+            )
+
+    require(len(dns_records) in (2, 3), "dns-records.json must contain 2 or 3 DNS records")
+    require("dns_include_sg" in state, "state.json is missing dns_include_sg")
+    require(bool(state.get("dns_include_sg")) == DNS_INCLUDE_SG, "state.json dns_include_sg does not match PROXYIP_DNS_INCLUDE_SG")
+
+    record_countries: list[str] = []
+    contents: list[str] = []
+    for record in dns_records:
+        require(record.get("type") == "A", "dns-records.json record must be A")
+        require(record.get("proxied") is False, "dns-records.json record must be DNS-only/proxied=false")
+        require(record.get("ttl") == 300, "dns-records.json ttl must be 300")
+        require(
+            PROXYIP_RECORD_NAME.split(".")[0] in {record.get("name"), PROXYIP_RECORD_NAME},
+            "dns-records.json name does not align with PROXYIP_RECORD_NAME",
+        )
+        country = str(record.get("country") or ((record.get("risk") or {}).get("country")) or "").upper()
+        risk_country = str((record.get("risk") or {}).get("country") or "").upper()
+        require(country in {"SG", "DE", "US"}, f"dns-records.json has unexpected country: {country!r}")
+        require(not risk_country or risk_country == country, f"dns-records.json country mismatch: {country} != {risk_country}")
+        require(country not in record_countries, f"dns-records.json has duplicate country: {country}")
+        content = str(record.get("content") or "")
+        if not (degraded and content == current):
+            require(content in all_ips, f"dns-records.json content is not in all.txt: {content}")
+        require(content == selected.get(country), f"dns-records.json {country} content must equal selected_by_country")
+        record_countries.append(country)
+        contents.append(content)
+
+    require(len(contents) == len(set(contents)), "dns-records.json contains duplicate IPs")
+    expected_countries = ["DE", "US"]
+    if DNS_INCLUDE_SG and selected.get("SG"):
+        expected_countries.append("SG")
+    require(
+        sorted(record_countries) == sorted(expected_countries),
+        f"dns-records.json countries {sorted(record_countries)} must match expected {sorted(expected_countries)} for PROXYIP_DNS_INCLUDE_SG={DNS_INCLUDE_SG}",
+    )
+    require(current in contents, "dns-records.json must contain the current primary IP (current.txt)")
+    require(state.get("dns_ips") == contents, "state.json dns_ips does not match dns-records.json")
+    require(state.get("dns_countries") == record_countries, "state.json dns_countries does not match dns-records.json")
 
     print(json.dumps({
         "ok": True,
         "current": current,
         "valid_count": len(all_ips),
         "target_countries": sorted(TARGET_COUNTRIES),
-        "country_counts": {"SG": len(sg_ips), "DE": len(de_ips)},
+        "country_counts": {"SG": len(sg_ips), "DE": len(de_ips), "US": len(us_ips)},
+        "dns_ips": contents,
+        "dns_include_sg": DNS_INCLUDE_SG,
     }, ensure_ascii=False))
 
 

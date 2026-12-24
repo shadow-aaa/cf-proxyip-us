@@ -22,16 +22,15 @@ class WorkerStaticTest(unittest.TestCase):
         self.assertEqual(bare_cors_lines, [])
 
     def test_lightweight_kv_paths_are_configured(self) -> None:
-        for key in ["current_txt", "standby_txt", "all_txt", "sg_txt", "de_txt", "top5_txt", "base64_txt", "v2ray_txt"]:
+        for key in ["current_txt", "standby_txt", "all_txt", "sg_txt", "de_txt", "us_txt", "top5_txt", "base64_txt", "v2ray_txt"]:
             self.assertIn(key, WORKER)
         self.assertIn("RESULT_CACHE_TTL_MS", WORKER)
         self.assertIn("loadTextKey", WORKER)
 
-    def test_homepage_shows_sg_de_and_exit_colo(self) -> None:
-        self.assertNotIn('<li><a href="/us.txt">', WORKER)
+    def test_homepage_shows_sg_de_us_and_exit_colo(self) -> None:
         self.assertNotIn("ProxyIP US IPv4", WORKER)
         self.assertNotIn("proxyip.leilaomi.cc.cd", WORKER)
-        for needle in ['href="/sg.txt"', 'href="/de.txt"', 'href="/all.txt"', "risk.exit_colo", "出口 Colo"]:
+        for needle in ['href="/sg.txt"', 'href="/de.txt"', 'href="/us.txt"', '"/us.txt": "US"', "risk.exit_colo", "出口 Colo"]:
             self.assertIn(needle, WORKER)
 
     def test_access_cookie_is_signed_and_parsed_exactly(self) -> None:

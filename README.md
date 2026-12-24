@@ -2,9 +2,9 @@
 
 [![ProxyIP Auto Update](https://github.com/LeilaoMi/cf-proxyip-us/actions/workflows/proxyip-auto-update.yml/badge.svg)](https://github.com/LeilaoMi/cf-proxyip-us/actions/workflows/proxyip-auto-update.yml)
 
-自动维护一个**新加坡 + 德国（SG+DE）混合出口池**的 Cloudflare ProxyIP：GitHub Actions 定时收集第三方 ProxyIP 候选、验证、测速排序，选出 **1 个稳定主 IP** 写进 DNS-only 域名 `sgde.181300.xyz`，同时用 Worker + KV 在 `sgde-edge.1492862824.workers.dev` 分发备用池、单地区列表（`/sg.txt`、`/de.txt`）和完整报告。
+自动维护一个**新加坡 + 德国 + 美国（SG+DE+US）混合出口池**的 Cloudflare ProxyIP：GitHub Actions 定时收集第三方 ProxyIP 候选、验证、测速排序，按地区各选出代表 IP，其中 **DE、US 各 1 个写入 DNS-only 域名 `sgde.181300.xyz`**，SG 仅在开关打开时额外写入；同时用 Worker + KV 在 `sgde-edge.1492862824.workers.dev` 分发备用池、单地区列表（`/sg.txt`、`/de.txt`、`/us.txt`）和完整报告。
 
-> 本 fork 的部署目标：`PROXYIP_TARGET_COUNTRIES=SG,DE`，优先 colo `SIN,FRA`；主 IP 会在 SG/DE 候选池中 failover，不是固定单一地区。检测接口使用自建 `sgde-check` Worker（通过 GitHub Secret `CHECK_APIS` 配置）。
+> 本 fork 的部署目标：`PROXYIP_TARGET_COUNTRIES=SG,DE,US`，优先 colo `SIN,FRA,IAD`；主 IP 只在 DE/US 中 failover，SG 始终参与选池，由 `PROXYIP_DNS_INCLUDE_SG`（默认关闭）决定是否进 DNS。检测接口使用自建 `sgde-check` Worker（通过 GitHub Secret `CHECK_APIS` 配置）。
 
 > 本文只写机制和默认值，不写死当前 IP、候选数量或延迟。实时数据看 `/health`、`docs/` 或 Actions 日志。
 
@@ -20,7 +20,7 @@ sgde.181300.xyz
 
 | 域名 | 作用 |
 |---|---|
-| `sgde.181300.xyz` | **实际使用的 ProxyIP**。DNS-only（灰云）单 A 记录，永远只指向 1 个主 IP，TTL 300 |
+| `sgde.181300.xyz` | **实际使用的 ProxyIP**。DNS-only（灰云）2~3 条 A 记录：DE、US 常在，SG 在开关 `PROXYIP_DNS_INCLUDE_SG` 打开时额外加入，TTL 300 |
 | `sgde-edge.1492862824.workers.dev` | Worker 数据分发：首页、备用池、报告、Token。**不要**填进 ProxyIP 字段 |
 
 > ProxyIP 只在目标网站托管在 Cloudflare 上时才会被用到；访问非 CF 站点时流量直接从你的 Worker 出口发出，与本项目无关。
@@ -34,13 +34,13 @@ sgde.181300.xyz
 | `/` | 状态页，同时签发访问 Cookie |
 | `/health` | 公开的最小健康信息：`ok`、`stale`、`age_minutes`、`count`、`checked_at` |
 | `/health/full` | 详细健康信息 |
-| `/current.txt` | 当前主 IP（与 DNS 一致） |
+| `/current.txt` | 当前主 IP（DE/US，始终是 DNS A 记录之一） |
 | `/current.json` | 主 IP 详情 + failover 状态 |
 | `/standby.txt` | 备用池，最多 10 个，同一 ASN 最多 2 个 |
 | `/top5.txt` | 主 IP + 前 4 个备用，同一 ASN 最多 1 个 |
 | `/best.txt` | 排名前 20 |
-| `/all.txt` | 全部通过检测的 SG/DE 候选（按排序） |
-| `/sg.txt`、`/de.txt` | 仅 SG / 仅 DE 的通过检测候选 |
+| `/all.txt` | 全部通过检测的 SG/DE/US 候选（按排序） |
+| `/sg.txt`、`/de.txt`、`/us.txt` | 仅 SG / 仅 DE / 仅 US 的通过检测候选 |
 | `/v2ray.txt`、`/base64.txt` | `all.txt` 的 Base64 编码，**不是**节点订阅 |
 | `/full.json` | 完整报告（来源统计、每个 IP 的质量与测速；不含检测接口地址，发布前已剥掉记录里的 `checker` 字段） |
 | `/state.json`、`/history.json` | failover 状态、主 IP 切换历史 |
@@ -71,7 +71,7 @@ curl -H "Authorization: Bearer <TOKEN>" https://sgde-edge.1492862824.workers.dev
 ## 工作原理
 
 ```text
-GitHub Actions（cron 17 */3 * * * UTC，也可手动触发）
+GitHub Actions（cron `*/30 * * * *` UTC，也可手动触发；SG 的 DNS 开关见 `PROXYIP_DNS_INCLUDE_SG`）
  │
  ├─ build_dataset.py
  │   ├─ ① 收集      文本源 + 域名源 + allowlist + 当前 DNS IP，剔除 Cloudflare 官方段和 denylist
@@ -80,18 +80,18 @@ GitHub Actions（cron 17 */3 * * * UTC，也可手动触发）
  │   │              接口自身故障的 IP 退避后低并发重测一轮；无有效 IP 且接口故障 ≥90% 时直接退出、不发布
  │   ├─ ③b 1034 限制 经 edgetunnel Worker 做端到端访问；返回 1034、超时、握手失败等候选直接排除
  │   ├─ ④ 测速排序  本机 TCP+TLS RTT → 7 天稳定性 → 前 30 个下载 10MB 测吞吐 → 叠加本地探测
- │   ├─ ⑤ 过滤      只留目标国家（本 fork SG/DE），同一 ASN 最多 10 个（主 IP 永远保留）
- │   ├─ ⑥ 选主      主 IP 健康就保留；被 1034 限制排除时立即 failover，其他连续失败才 failover
+ │   ├─ ⑤ 过滤      只留目标国家（本 fork SG/DE/US），同一 ASN 最多 10 个（主 IP 永远保留）
+ │   ├─ ⑥ 选主      主 IP 只在 DE/US 中选且健康就保留；被 1034 限制排除时立即 failover，其他连续失败才 failover
  │   └─ ⑦ 输出      docs/*.txt / *.json、ip_history.json
  ├─ validate_outputs.py + unittest
  └─ scripts/auto_update.py
      ├─ wrangler deploy   每次运行都会部署（不管 worker.js 有没有改动）；放在最前，失败时线上数据不动
-     ├─ sync_kv.py        Cloudflare REST API bulk 一次写 14 个 KV key，瞬时错误退避重试
-     ├─ sync_dns.py       Cloudflare REST API 把 A 记录改成主 IP
+     ├─ sync_kv.py        Cloudflare REST API bulk 一次写 15 个 KV key，瞬时错误退避重试
+     ├─ sync_dns.py       Cloudflare REST API 同步 DE/US（+可选 SG）多条 A 记录
      ├─ git commit/push docs/ 数据快照（线上一变就先提交，失败重试 3 次）
      └─ 线上验证 + audit.py
 
-Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDGE_KV（绑定 PROXYIP_KV）· DNS-only A sgde.181300.xyz
+Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDGE_KV（绑定 PROXYIP_KV）· DNS-only A 记录 sgde.181300.xyz（DE/US，SG 可选）
 ```
 
 ## 候选来源
@@ -100,10 +100,10 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 
 | 来源 | 类型 | 说明 |
 |---|---|---|
-| `zip.cm.edu.kg/all.txt` | 文本 | 只取标记 `#SG`、`#DE`、端口 443 的行，候选主力 |
+| `zip.cm.edu.kg/all.txt` | 文本 | 只取标记 `#SG`、`#DE`、`#US`、端口 443 的行，候选主力 |
 | `ipdb.api.030101.xyz/?type=proxy` | 文本 | 纯 IPv4 列表，无地区标记、默认端口 443；全部进入候选，由检测接口判定地区 |
 | `ProxyIP.US.CMLiussss.net` | 域名 A 记录 | 带 US 地区提示 |
-| `ProxyIP.{SG,JP,HK,KR,DE,SE,NL,FI,GB}.CMLiussss.net` | 域名 | 地区不在 `PROXYIP_TARGET_COUNTRIES` 内时**直接跳过**，不占检测预算 |
+| `ProxyIP.{JP,HK,KR,SE,NL,FI,GB}.CMLiussss.net` | 域名 | 地区不在 `PROXYIP_TARGET_COUNTRIES` 内时**直接跳过**，不占检测预算（US/SG/DE 已是目标地区） |
 | `cdn.xn--b6gac.eu.org`、`cdn-all.xn--b6gac.eu.org` | 域名 | 没有地区信息 |
 | `edgetunnel.anycast.eu.org`、`ts.hpc.tw`、`bestproxy.onecf.eu.org` | 域名 | 保留在配置里，但近期没有 A 记录，`full.json` 的来源统计会记 `no A record` |
 | `allowlist.txt` / `denylist.txt` | 手动 | 临时加入 / 排除，格式 `1.2.3.4`、`1.2.3.4:443`、`1.2.3.4:443#SG` |
@@ -117,7 +117,7 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 
 1. 当前主 IP
 2. 近 8 次检测内成功过的 IP（来自 `docs/ip_history.json`）
-3. 带目标地区提示的 IP（`#SG` / `#DE` 或 `ProxyIP.SG.*` / `ProxyIP.DE.*`）
+3. 带目标地区提示的 IP（`#SG` / `#DE` / `#US` 或 `ProxyIP.SG.*` / `ProxyIP.DE.*` / `ProxyIP.US.*`）
 4. 其余按 `sha256(UTC日期|IP)` 排序：每天换一批，几天内能把整个池子轮一遍
 
 > 2026-10 之前是按 IP 字符串排序后截断，每轮都会固定丢掉 `216.x` 之后约 30% 的地址段。
@@ -211,7 +211,7 @@ git add docs/probe_local.json && git commit -m "Refresh local probe" && git push
 
 | 情况 | 行为 |
 |---|---|
-| 主 IP 通过验证且满足主 IP 门槛（bot score ≥ 80、延迟 ≤ 2500 ms、吞吐 ≥ 1 MB/s、仍在 US、稳定性达标、不是 fallback） | 保留，`status=healthy`，`failure_count` 清零 |
+| 主 IP 通过验证且满足主 IP 门槛（bot score ≥ 80、延迟 ≤ 2500 ms、吞吐 ≥ 1 MB/s、仍在 DE/US、稳定性达标、不是 fallback） | 保留，`status=healthy`，`failure_count` 清零 |
 | 主 IP 质量不达标，但距上次切换不到 6 小时 | 保留，`status=degraded_quality_cooldown` |
 | 主 IP 质量不达标、已过冷却，且有候选过质量门槛 | 立即切换，`history.json` 记 `reason=quality_below_threshold`，不计失败次数 |
 | 主 IP 质量不达标、已过冷却，但没有候选过质量门槛 | 保留，`status=degraded_quality_no_better` |
@@ -219,19 +219,19 @@ git add docs/probe_local.json && git commit -m "Refresh local probe" && git push
 | 连续失败达到 `PROXYIP_FAILOVER_THRESHOLD`（默认 2） | 切到排名第一的候选，写入 `history.json` |
 
 - **不会主动升级**：主 IP 只要过主 IP 门槛，即使排名已经掉到中游、前面有快得多的候选，也不会切换。
-- 按实际调度间隔（见下一节），一个失效的主 IP 通常要等两轮、也就是十几个小时才会被换掉。客户端可以用 `/standby.txt` 自己做兜底。
-- DNS 永远只发布 1 个 IP；备用池只通过 Worker 分发。
+- 按实际调度间隔，一个失效的主 IP 通常要等两轮才会被换掉。客户端可以用 `/standby.txt` 自己做兜底。
+- DNS 发布 **DE、US 各 1 条 A 记录**；SG 仍会每轮选出并保存在 `state.selected_by_country`、`sg.txt` 中，但只有 `PROXYIP_DNS_INCLUDE_SG` 打开时才写入 DNS。备用池仍只通过 Worker 分发。
 
 ## 自动化与部署
 
 `.github/workflows/proxyip-auto-update.yml`，job 超时 45 分钟，`concurrency` 不并发。
 
-- **设计**：每 3 小时一次（`17 */3 * * *` UTC）。
+- **设计**：每 30 分钟一次（GitHub UI 里的 `*/30 * * * *` UTC）；可用仓库变量 `PROXYIP_DNS_INCLUDE_SG` 切换 SG 是否进 DNS，或手动运行 workflow 时用 `include_sg` 输入临时覆盖。
 - **实际**：GitHub 的定时任务经常延迟或被跳过，实测平均约 6–7 小时一轮，最长超过 10 小时。急用时去 Actions 页面手动 *Run workflow*。
 - 合并到 `main` **不会**触发运行（没有 push 触发器），新代码在下一次运行时生效。
 - 每次运行顺序：语法检查 → `build_dataset.py` → 校验 + 单元测试 → `auto_update.py`（`wrangler deploy` → 同步 KV → 同步 DNS → 按白名单提交并推送 `docs/`（失败重试 3 次）→ 线上验证 → `audit.py`）。
 - 环境：Node 24、Python 3.12（workflow 里用 setup-node / setup-python 固定）；wrangler 按 `package-lock.json` 用 `npm ci` 安装，要求 Node ≥ 22.12（`package.json` 的 `engines`）。
-- `wrangler deploy` 在写 KV / DNS 之前，Node 或 wrangler 出问题时线上数据保持不变。KV / DNS 同步各自记录失败、不互相连坐：任一同步失败，另一个照常执行，`docs/` 快照照常提交推送，最后以非零退出码报降级（跳过线上验证和审计，避免拿旧数据误导排障），下一轮全量重同步自愈。KV / DNS 双双失败且双双确认没写上线上（同步脚本退出码 3）时不提交快照，未确认的切换不推进 state；任一路可能已部分写入时照常提交，下一轮全量重同步对账。KV 同步走 bulk 接口一次写全部 13 个 key；502 等瞬时错误退避重试 3 次，响应报 `unsuccessful_keys` 时只重试失败的 key；429 且错误码 10048 是当日免费额度用满（00:00 UTC 重置），不重试。
+- `wrangler deploy` 在写 KV / DNS 之前，Node 或 wrangler 出问题时线上数据保持不变。KV / DNS 同步各自记录失败、不互相连坐：任一同步失败，另一个照常执行，`docs/` 快照照常提交推送，最后以非零退出码报降级（跳过线上验证和审计，避免拿旧数据误导排障），下一轮全量重同步自愈。KV / DNS 双双失败且双双确认没写上线上（同步脚本退出码 3）时不提交快照，未确认的切换不推进 state；任一路可能已部分写入时照常提交，下一轮全量重同步对账。KV 同步走 bulk 接口一次写全部 15 个 key；502 等瞬时错误退避重试 3 次，响应报 `unsuccessful_keys` 时只重试失败的 key；429 且错误码 10048 是当日免费额度用满（00:00 UTC 重置），不重试。
 - **PR 检查**（`.github/workflows/ci.yml`，PR 和 main）：语法检查、单元测试、`npm ci`、`wrangler deploy --dry-run`，不需要 secret。Dependabot 升级 wrangler 或 Actions 的 PR 也会经过它；`security.yml` 另跑 gitleaks、semgrep、zizmor、dependency-review、ruff、basedpyright。
 - 一轮通常 3–5 分钟，测速约经第三方代理下载 300MB。
 
@@ -261,7 +261,7 @@ git add docs/probe_local.json && git commit -m "Refresh local probe" && git push
 
 `CLOUDFLARE_ACCOUNT_ID` 作为普通环境变量写在 workflow 里，它不是密钥。
 
-**KV key**（`docs/kv-manifest.json`）：`result_json`、`current_json`、`current_txt`、`standby_txt`、`top5_txt`、`all_txt`、`sg_txt`、`de_txt`、`best_txt`、`base64_txt`、`v2ray_txt`、`history_json`、`ip_history_json`、`state_json`。Worker 实际只读前面的文本 key 和 `result_json`，后 3 个是备份。
+**KV key**（`docs/kv-manifest.json`）：`result_json`、`current_json`、`current_txt`、`standby_txt`、`top5_txt`、`all_txt`、`sg_txt`、`de_txt`、`us_txt`、`best_txt`、`base64_txt`、`v2ray_txt`、`history_json`、`ip_history_json`、`state_json`。Worker 实际只读前面的文本 key 和 `result_json`，后 3 个是备份。
 
 ## 环境变量
 
@@ -272,6 +272,7 @@ git add docs/probe_local.json && git commit -m "Refresh local probe" && git push
 | `PROXYIP_TARGET_COUNTRIES` | `US` | 目标出口国家，可用逗号分隔 |
 | `PROXYIP_PREFERRED_COLOS` | `IAD` | 同等风险下优先的 Cloudflare colo |
 | `PROXYIP_RECORD_NAME` | `proxyip.leilaomi.cc.cd` | DNS-only A 记录名 |
+| `PROXYIP_DNS_INCLUDE_SG` | `false`（关闭） | 设为 `true`/`1` 时把 SG 也写入 DNS A 记录；关闭时 SG 仍会选出并保留在 `sg.txt`、`state.selected_by_country`，但不进 DNS。GitHub 部署时用同名仓库变量，手动触发时可用 `include_sg` 输入覆盖 |
 | `PROXYIP_MAX_WORKERS` | `24` | 候选验证并发数 |
 | `PROXYIP_CHECK_TIMEOUT` | `35` | 单个候选检测超时，单位秒 |
 | `CHECK_APIS` | `https://check.proxyip.cmliussss.net/check,https://api.check.proxyip.cmliussss.net/check` | 检测接口列表，逗号分隔，按顺序故障转移 |
@@ -375,14 +376,14 @@ A request to the Cloudflare API (/accounts) failed. Invalid access token [code: 
 
 当前修复方式：
 
-- `scripts/sync_kv.py` 已改为 Cloudflare REST API，bulk 接口一次写全部 13 个 key。
+- `scripts/sync_kv.py` 已改为 Cloudflare REST API，bulk 接口一次写全部 15 个 key。
 - workflow 必须传入 `CLOUDFLARE_ACCOUNT_ID`。
 - 仓库必须配置 `CLOUDFLARE_API_TOKEN` Secret。
 
 另外两类真实报错（2026-12-22 实测）：
 
 - `HTTP 502 Bad Gateway`：Cloudflare API 网关瞬时抖动。脚本已退避重试 3 次（2s/5s/15s），重试耗尽才整轮降级；DNS 同步和 `docs/` 提交不受连坐，下一轮全量重同步。
-- `HTTP 429` 且错误码 `10048`（`your account has reached the free usage limit for this operation for today`）：同账号当日 KV 免费写额度（1,000 次/天，00:00 UTC 重置）用满。本仓每轮只写 14 个 key，额度被吃满先查同账号其他 Worker 的 KV 写入，不要靠重试硬闯。
+- `HTTP 429` 且错误码 `10048`（`your account has reached the free usage limit for this operation for today`）：同账号当日 KV 免费写额度（1,000 次/天，00:00 UTC 重置）用满。本仓每轮只写 15 个 key，额度被吃满先查同账号其他 Worker 的 KV 写入，不要靠重试硬闯。
 
 ### 2. Action 在 DNS 同步阶段失败
 

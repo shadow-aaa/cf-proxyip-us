@@ -21,12 +21,13 @@ const TEXT_KEY_BY_PATH = {
   "/all.txt": "all_txt",
   "/sg.txt": "sg_txt",
   "/de.txt": "de_txt",
+  "/us.txt": "us_txt",
   "/best.txt": "best_txt",
   "/top5.txt": "top5_txt",
   "/v2ray.txt": "v2ray_txt",
   "/base64.txt": "base64_txt",
 };
-const COUNTRY_TEXT_PATHS = { "/sg.txt": "SG", "/de.txt": "DE" };
+const COUNTRY_TEXT_PATHS = { "/sg.txt": "SG", "/de.txt": "DE", "/us.txt": "US" };
 let rateRequestCount = 0;
 let cachedResult = null;
 let cachedResultAt = 0;
@@ -66,7 +67,7 @@ function cleanupRateBuckets(now = Date.now()) {
   }
 }
 
-const TEXT_PATHS = new Set(["/current.txt", "/standby.txt", "/all.txt", "/sg.txt", "/de.txt", "/best.txt", "/top5.txt", "/v2ray.txt", "/base64.txt"]);
+const TEXT_PATHS = new Set(["/current.txt", "/standby.txt", "/all.txt", "/sg.txt", "/de.txt", "/us.txt", "/best.txt", "/top5.txt", "/v2ray.txt", "/base64.txt"]);
 const JSON_PATHS = new Set(["/current.json", "/state.json", "/history.json", "/full.json"]);
 const BLOCKED_UA = /(bot|spider|crawler|scrapy|python-requests|aiohttp|curl|wget|go-http-client|httpx|masscan|zgrab|nuclei|semrush|ahrefs|bytespider|petalbot|yandex|bingbot|googlebot)/i;
 
@@ -86,8 +87,6 @@ export default {
     if (request.method === "OPTIONS") return withHeaders(new Response(null, { status: 204 }));
     if (request.method !== "GET" && request.method !== "HEAD") return withHeaders(new Response("Method not allowed", { status: 405 }));
     if (url.pathname === "/robots.txt") return reply(text("User-agent: *\nDisallow: /\n", false));
-    // 兼容旧链接：旧版把全部列表发布成 /us.txt，现在内容实际是多地区合并池，统一到 /all.txt。
-    if (url.pathname === "/us.txt") return reply(Response.redirect(new URL("/all.txt", url).toString(), 302));
 
     // /health is a minimal public health check. Detailed health requires auth.
     if (url.pathname === "/health") {
@@ -425,6 +424,7 @@ function renderHome(result, url, env = {}) {
   const s = result.summary || {};
   const valid = Array.isArray(result.valid_ips) ? result.valid_ips : [];
   const current = currentIp(result);
+  const dnsIps = Array.isArray(result.state?.dns_ips) ? result.state.dns_ips : (current ? [current] : []);
   const standbyCount = standby(result).length;
   const top5Ips = top5(result);
   const checkedAt = s.checked_at || "unknown";
@@ -482,7 +482,7 @@ th{font-weight:600;background:#f9fafb}
 </head>
 <body>
 <h1>ProxyIP ${escapeHtml(targetLabel)} IPv4</h1>
-<p class="muted">从 zip.cm.edu.kg、CMLiussss 等多个第三方源收集候选，验证出口为 ${escapeHtml(targetLabel)} IPv4，再按 RTT、7 天稳定性和下载吞吐排序，选出 1 个稳定主 IP。</p>
+<p class="muted">从 zip.cm.edu.kg、CMLiussss 等多个第三方源收集候选，验证出口为 ${escapeHtml(targetLabel)} IPv4，再按 RTT、7 天稳定性和下载吞吐排序；DE/US 各选 1 个写入 DNS，SG 仅在开关开启时额外写入（关闭时仍会选出并保留在列表里）。</p>
 <p>客户端 ProxyIP 填写：<code>${escapeHtml(recordName)}</code>（不要填本页域名）</p>
 
 <div class="status-row">
@@ -498,6 +498,7 @@ th{font-weight:600;background:#f9fafb}
 
 <h2>当前稳定主 IP</h2>
 <div class="current-ip">${escapeHtml(current || "none")}</div>
+<p class="muted">DNS A 记录：${dnsIps.map((ip) => `<code>${escapeHtml(ip)}</code>`).join(" &nbsp; ") || "none"}</p>
 
 <h2>备用候选</h2>
 <p>${top5Ips.map((ip, i) => `<code>${escapeHtml(ip)}</code>`).join(" &nbsp; ")}</p>
@@ -512,6 +513,7 @@ th{font-weight:600;background:#f9fafb}
   <li><a href="/all.txt">all.txt（${escapeHtml(targetLabel)} 全部）</a></li>
   <li><a href="/sg.txt">sg.txt（SG）</a></li>
   <li><a href="/de.txt">de.txt（DE）</a></li>
+  <li><a href="/us.txt">us.txt（US）</a></li>
   <li><a href="/best.txt">best.txt</a></li>
   <li><a href="/base64.txt">base64.txt</a></li>
   <li><a href="/history.json">history.json</a></li>

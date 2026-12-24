@@ -14,6 +14,7 @@ class ValidateOutputsTest(unittest.TestCase):
     def test_validate_outputs_script_passes(self) -> None:
         docs = ROOT / "docs"
         full = json.loads((docs / "full.json").read_text(encoding="utf-8"))
+        state = json.loads((docs / "state.json").read_text(encoding="utf-8"))
         dns_record = json.loads((docs / "dns-records.json").read_text(encoding="utf-8"))[0]
 
         # 产物已按部署目标地区生成；测试脚本不能假设默认 US / proxyip。
@@ -24,6 +25,7 @@ class ValidateOutputsTest(unittest.TestCase):
         record_label = str(dns_record.get("name") or "").split(".")[0]
         if record_label:
             env["PROXYIP_RECORD_NAME"] = f"{record_label}.example.com"
+        env["PROXYIP_DNS_INCLUDE_SG"] = "true" if state.get("dns_include_sg") else "false"
 
         result = subprocess.run(
             [sys.executable, "scripts/validate_outputs.py"],

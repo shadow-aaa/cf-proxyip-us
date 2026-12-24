@@ -2,16 +2,16 @@
 
 ## 项目定位
 
-本项目用于维护一个 Cloudflare Worker + KV + DNS-only 单 A 记录的 ProxyIP 分发服务。
+本项目用于维护一个 Cloudflare Worker + KV + DNS-only 多条 A 记录（DE、US 各 1 条，SG 由开关决定）的 ProxyIP 分发服务。
 
 核心目标：
 
-- 自动收集、检测、排序美国方向 ProxyIP 候选。
-- 保持 1 个稳定当前主 IP。
+- 自动收集、检测、排序 SG/DE/US 方向 ProxyIP 候选。
+- 保持 1 个 DE/US 稳定当前主 IP，并按国家各选 1 个代表 IP。
 - 当前主 IP 健康时不频繁切换。
-- 当前主 IP 失效后从备用池 failover。
+- 当前主 IP 失效后在 DE/US 候选池中从备用池 failover；SG 始终选出来，但不作为主 IP。
 - 通过 Worker 分发 current、standby、top5、full、v2ray 等数据。
-- 通过 Cloudflare DNS-only A 记录发布实际 ProxyIP 域名。
+- 通过 Cloudflare DNS-only A 记录发布实际 ProxyIP 域名：DE、US 始终发布，SG 仅在 `PROXYIP_DNS_INCLUDE_SG` 打开时发布。
 
 工作目录以当前检出的仓库为准（当前为 `C:\Users\leilaomi\Documents\Default Project\cf-proxyip-us`，Windows + PowerShell）。仓库外不存在需要同步维护的副本。
 
@@ -43,9 +43,9 @@
 ## 当前实际同步方式
 
 - KV 同步：`scripts/sync_kv.py` 通过 Cloudflare REST API 写入 KV。
-- DNS 同步：`scripts/sync_dns.py` 通过 Cloudflare REST API 更新 DNS-only A 记录。
+- DNS 同步：`scripts/sync_dns.py` 通过 Cloudflare REST API 同步 DNS-only A 记录；`docs/dns-records.json` 为 DE、US，外加开关 `PROXYIP_DNS_INCLUDE_SG=true` 时的 SG，共 2~3 条。
 - Worker 部署：`wrangler deploy`。
-- GitHub Actions：`.github/workflows/proxyip-auto-update.yml`，cron `17 */3 * * *` UTC，job 超时 45 分钟，job env 带 `PROXYIP_SKIP_GENERATE=1`。
+- GitHub Actions：`.github/workflows/proxyip-auto-update.yml`，cron `*/30 * * * *` UTC，job 超时 45 分钟；部署目标 `PROXYIP_TARGET_COUNTRIES=SG,DE,US`、`PROXYIP_PREFERRED_COLOS=SIN,FRA,IAD`；SG DNS 开关来自手动输入 `include_sg`、仓库变量 `PROXYIP_DNS_INCLUDE_SG`，默认关闭。job env 带 `PROXYIP_SKIP_GENERATE=1` 用于最后同步步骤。
 
 KV 同步不再使用 `wrangler kv key put`，避免 CI 中 Wrangler 额外请求 `/memberships`、`/accounts` 时因 token 权限组合导致认证失败。排障见 README「排障指南」。
 
@@ -124,9 +124,9 @@ Cloudflare Worker 需要：
 
 ## 线上现状
 
-- 分发（Worker）：https://list.leilaomi.cc.cd （README「接口」表里的数据接口及 `/stats`、`/health/full`、`/token` 需签名 Cookie 或 HMAC Token；`/`、`/health`、`/robots.txt` 公开，未匹配的路径直接返回首页）。Cookie + UA 拦截只是防爬减速带，不是访问控制：首页向任何访客签发 Cookie，同样数据也在公开仓库 `docs/` 里。不要在文档、审计或提交说明里把它称为鉴权/保密
-- 实际 ProxyIP：`proxyip.leilaomi.cc.cd`，DNS-only 单 A 记录，不提供 HTTP 页面
-- 健康检查：https://list.leilaomi.cc.cd/health
-- KV：13 个 key，见 `docs/kv-manifest.json`
+- 分发（Worker）：`https://sgde-edge.1492862824.workers.dev`（README「接口」表里的数据接口及 `/stats`、`/health/full`、`/token` 需签名 Cookie 或 HMAC Token；`/`、`/health`、`/robots.txt` 公开，未匹配的路径直接返回首页）。Cookie + UA 拦截只是防爬减速带，不是访问控制：首页向任何访客签发 Cookie，同样数据也在公开仓库 `docs/` 里。不要在文档、审计或提交说明里把它称为鉴权/保密
+- 实际 ProxyIP：`sgde.181300.xyz`，DNS-only A 记录 2~3 条（DE、US 始终存在，SG 由 `PROXYIP_DNS_INCLUDE_SG` 决定），不提供 HTTP 页面
+- 健康检查：`https://sgde-edge.1492862824.workers.dev/health`
+- KV：15 个 key，见 `docs/kv-manifest.json`
 - 检测接口：`CHECK_APIS`，默认 `check.proxyip.cmliussss.net` → `api.check.proxyip.cmliussss.net`；`api.090227.xyz` 已失效移除。接口变化先看 README「验证」和「排障指南 6」
 - 当前主 IP、候选数量、延迟、吞吐以 `current.txt` 和 `status` 为准，不要写死在文档里

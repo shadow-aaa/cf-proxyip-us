@@ -8,7 +8,7 @@ preview_urls = false
 enabled = true
 
 [vars]
-PROXYIP_TARGET_COUNTRIES = "SG,DE"
+PROXYIP_TARGET_COUNTRIES = "SG,DE,US"
 PROXYIP_RECORD_NAME = "sgde.181300.xyz"
 
 [[kv_namespaces]]

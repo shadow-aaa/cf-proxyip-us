@@ -12,8 +12,8 @@ GitHub Actions workflow：
 
 触发方式：
 
-- 定时：`17 */3 * * *`，每 3 小时一次。
-- 手动：Actions 页面执行 `ProxyIP Auto Update`。
+- 定时：`*/30 * * * *`，每 30 分钟一次（UTC）。
+- 手动：Actions 页面执行 `ProxyIP Auto Update`。SG 是否写入 DNS 由 `PROXYIP_DNS_INCLUDE_SG`（仓库变量，默认关闭）控制；手动运行时可用 `include_sg` 输入临时覆盖。
 
 主要步骤：
 
@@ -49,7 +49,7 @@ gh run watch <run-id> -R LeilaoMi/cf-proxyip-us --interval 15 --exit-status
 scripts/sync_kv.py
 ```
 
-同步方式：Cloudflare REST API bulk 接口，一次请求写全部 13 个 key（值 base64 编码保字节原样）。
+同步方式：Cloudflare REST API bulk 接口，一次请求写全部 15 个 key（含 `us_txt`，值 base64 编码保字节原样）。
 
 接口格式：
 
@@ -80,17 +80,11 @@ PUT /client/v4/accounts/{account_id}/storage/kv/namespaces/{namespace_id}/bulk
 scripts/sync_dns.py
 ```
 
-默认同步目标：
-
-```text
-proxyip.leilaomi.cc.cd
-```
-
 要求：
 
-- 只保留 1 条 A 记录。
+- 发布 2~3 条 A 记录：DE、US 各 1 条；SG 仅当 `PROXYIP_DNS_INCLUDE_SG=true`（且本轮选出了 SG）时额外发布。
 - 必须是 DNS-only / 灰云。
-- 内容来自 `docs/dns-records.json`。
+- 内容来自 `docs/dns-records.json`；SG 关闭时仍会选出并保存在 `docs/state.json` 的 `selected_by_country`，只是不写入 DNS。
 
 ## 4. Worker 部署
 
@@ -120,7 +114,7 @@ Cloudflare API Token 至少需要：
 先看报错分类：
 
 - `HTTP 502` 等瞬时错误重试耗尽：Cloudflare 网关抖动，下一轮全量重同步自愈，DNS 和 `docs/` 提交不受影响。
-- `HTTP 429` 错误码 `10048`：同账号当日 KV 免费写额度用满，00:00 UTC 重置；本仓每轮只写 13 个 key，先查同账号其他 Worker 的 KV 写入。
+- `HTTP 429` 错误码 `10048`：同账号当日 KV 免费写额度用满，00:00 UTC 重置；本仓每轮只写 15 个 key，先查同账号其他 Worker 的 KV 写入。
 - `401/403`：按下面清单查配置和权限。
 
 检查：

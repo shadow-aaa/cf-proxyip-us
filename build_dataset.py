@@ -17,8 +17,8 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 SOURCES = [
-    {"name": "zip.cm.edu.kg/all.txt", "url": "https://zip.cm.edu.kg/all.txt", "countries": {"SG", "DE"}, "ports": {443}},
-    # Plain IPv4 list without region tags: no country filter here, the checker decides SG/DE later.
+    {"name": "zip.cm.edu.kg/all.txt", "url": "https://zip.cm.edu.kg/all.txt", "countries": {"SG", "DE", "US"}, "ports": {443}},
+    # Plain IPv4 list without region tags: no country filter here, the checker decides SG/DE/US later.
     {"name": "ipdb.api.030101.xyz/proxy", "url": "https://ipdb.api.030101.xyz/?type=proxy", "ports": {443}},
 ]
 
@@ -98,6 +98,11 @@ SWITCH_COOLDOWN_HOURS = int(os.environ.get("PROXYIP_SWITCH_COOLDOWN_HOURS", "6")
 TARGET_COUNTRIES = {x.strip().upper() for x in os.environ.get("PROXYIP_TARGET_COUNTRIES", "US").split(",") if x.strip()}
 PREFERRED_COLOS = [x.strip().upper() for x in os.environ.get("PROXYIP_PREFERRED_COLOS", "IAD").split(",") if x.strip()]
 RECORD_NAME = os.environ.get("PROXYIP_RECORD_NAME", "proxyip.leilaomi.cc.cd")
+# DNS A 记录：DE/US 每个国家各取一个代表；SG 仍然选出来，但仅在开关打开时写进 DNS。
+DNS_ALWAYS_COUNTRIES = ("DE", "US")
+DNS_OPTIONAL_COUNTRIES = ("SG",)
+DNS_INCLUDE_SG = os.environ.get("PROXYIP_DNS_INCLUDE_SG", "").strip().lower() in {"1", "true", "yes", "on"}
+PRIMARY_COUNTRIES = set(DNS_ALWAYS_COUNTRIES)
 BEST_COUNT = 20
 STANDBY_COUNT = 10
 
@@ -1582,6 +1587,66 @@ def select_current(valid: list[dict], all_results: list[dict], hard_failed: set[
     return best_item, state, history
 
 
+def item_country(item: dict | None) -> str:
+    return str(((item or {}).get("risk") or {}).get("country") or "").upper()
+
+
+def select_dns_representatives(
+    valid: list[dict], current: dict, include_sg: bool | None = None,
+) -> tuple[dict[str, dict], dict[str, dict]]:
+    """按国家选出 DNS 代表。
+
+    返回 (all_reps, published_reps)：all_reps 始终包含 SG（如果存在 SG 候选），
+    published_reps 只在 include_sg 打开时包含 SG；DE/US 始终发布。
+    当前主 IP 所属国家优先沿用主 IP，保持 DNS 记录稳定。
+    """
+    include_sg = DNS_INCLUDE_SG if include_sg is None else include_sg
+    current_ip = (current or {}).get("ip")
+    current_country = item_country(current)
+    all_reps: dict[str, dict] = {}
+    for country in DNS_ALWAYS_COUNTRIES + DNS_OPTIONAL_COUNTRIES:
+        pool = sorted((x for x in valid if item_country(x) == country), key=rank_key)
+        # 主 IP 如果本轮验证失败但还没达到 failover 阈值，仍要留在 DNS 里；否则它会被
+        # 本轮另一个同国候选顶掉，current.txt 与 DNS 不一致，validate 也会失败。
+        if country == current_country and country in DNS_ALWAYS_COUNTRIES and current_ip:
+            chosen = next((x for x in pool if x.get("ip") == current_ip), None) or current
+            all_reps[country] = chosen
+        elif pool:
+            all_reps[country] = pool[0]
+    published = {c: all_reps[c] for c in DNS_ALWAYS_COUNTRIES if c in all_reps}
+    if include_sg and "SG" in all_reps:
+        published["SG"] = all_reps["SG"]
+    return all_reps, published
+
+
+def build_dns_records(published: dict[str, dict], current: dict | None) -> list[dict]:
+    """由已发布代表生成 dns-records.json；主 IP 所在国家排第一，其余按 DE/US/SG。"""
+    order: list[str] = []
+    current_country = item_country(current)
+    current_ip = (current or {}).get("ip")
+    if current_country in published and published[current_country].get("ip") == current_ip:
+        order.append(current_country)
+    for country in DNS_ALWAYS_COUNTRIES + DNS_OPTIONAL_COUNTRIES:
+        if country in published and country not in order:
+            order.append(country)
+    records: list[dict] = []
+    for country in order:
+        item = published[country]
+        records.append({
+            "type": "A",
+            "name": RECORD_NAME.split(".")[0],
+            "content": item["ip"],
+            "proxied": False,
+            "ttl": 300,
+            "country": country,
+            "risk": item.get("risk"),
+            "latency_ms": item.get("latency_ms"),
+            "port": item.get("portRemote", 443),
+            "selection_reason": item.get("selection_reason") or f"best_{country.lower()}_representative",
+        })
+    return records
+
+
 def slim_item(item: dict) -> dict:
     risk = item.get("risk") or {}
     return {
@@ -1842,13 +1907,25 @@ def _checker_label(api) -> str:
         return "checker#?"
 
 
-def write_outputs(out: dict, current: dict, state: dict, history: list[dict], throughput_by_ip: dict | None = None) -> None:
+def write_outputs(out: dict, current: dict, state: dict, history: list[dict], throughput_by_ip: dict | None = None,
+                  include_sg: bool | None = None) -> None:
     DOCS.mkdir(exist_ok=True)
+    include_sg = DNS_INCLUDE_SG if include_sg is None else include_sg
     valid = out["valid_ips"]
     ips = [x["ip"] for x in valid]
     countries = {
-        "SG": [x["ip"] for x in valid if ((x.get("risk") or {}).get("country") or "").upper() == "SG"],
-        "DE": [x["ip"] for x in valid if ((x.get("risk") or {}).get("country") or "").upper() == "DE"],
+        "SG": [x["ip"] for x in valid if item_country(x) == "SG"],
+        "DE": [x["ip"] for x in valid if item_country(x) == "DE"],
+        "US": [x["ip"] for x in valid if item_country(x) == "US"],
+    }
+    all_reps, published_reps = select_dns_representatives(valid, current, include_sg)
+    records = build_dns_records(published_reps, current)
+    published_state = {
+        **state,
+        "selected_by_country": {country: item["ip"] for country, item in all_reps.items()},
+        "dns_ips": [record["content"] for record in records],
+        "dns_countries": [record["country"] for record in records],
+        "dns_include_sg": include_sg,
     }
     standby = diverse_candidates(valid, current, STANDBY_COUNT, STANDBY_MAX_PER_ASN)
     recommended_top5 = [current] + diverse_candidates(valid, current, 4, TOP5_MAX_PER_ASN)
@@ -1857,6 +1934,7 @@ def write_outputs(out: dict, current: dict, state: dict, history: list[dict], th
     (DOCS / "all.txt").write_text("\n".join(ips) + ("\n" if ips else ""), encoding="utf-8")
     (DOCS / "sg.txt").write_text("\n".join(countries["SG"]) + ("\n" if countries["SG"] else ""), encoding="utf-8")
     (DOCS / "de.txt").write_text("\n".join(countries["DE"]) + ("\n" if countries["DE"] else ""), encoding="utf-8")
+    (DOCS / "us.txt").write_text("\n".join(countries["US"]) + ("\n" if countries["US"] else ""), encoding="utf-8")
     (DOCS / "best.txt").write_text("\n".join(ips[:BEST_COUNT]) + ("\n" if ips else ""), encoding="utf-8")
     (DOCS / "standby.txt").write_text("\n".join(x["ip"] for x in standby) + ("\n" if standby else ""), encoding="utf-8")
     (DOCS / "top5.txt").write_text("\n".join(top5) + ("\n" if top5 else ""), encoding="utf-8")
@@ -1864,8 +1942,8 @@ def write_outputs(out: dict, current: dict, state: dict, history: list[dict], th
     base64_body = base64.b64encode("\n".join(ips).encode()).decode()
     (DOCS / "base64.txt").write_text(base64_body, encoding="utf-8")
     (DOCS / "v2ray.txt").write_text(base64_body, encoding="utf-8")
-    (DOCS / "current.json").write_text(json.dumps(scrub_published({"current": slim_item(current), "state": state}), ensure_ascii=False, indent=2), encoding="utf-8")
-    (DOCS / "state.json").write_text(json.dumps(scrub_published(state), ensure_ascii=False, indent=2), encoding="utf-8")
+    (DOCS / "current.json").write_text(json.dumps(scrub_published({"current": slim_item(current), "state": published_state}), ensure_ascii=False, indent=2), encoding="utf-8")
+    (DOCS / "state.json").write_text(json.dumps(scrub_published(published_state), ensure_ascii=False, indent=2), encoding="utf-8")
     (DOCS / "history.json").write_text(json.dumps(scrub_published(history), ensure_ascii=False, indent=2), encoding="utf-8")
     ip_history = update_ip_history(
         out.get("all_results", []),
@@ -1874,18 +1952,8 @@ def write_outputs(out: dict, current: dict, state: dict, history: list[dict], th
     )
     (DOCS / "ip_history.json").write_text(json.dumps(scrub_published(ip_history), ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     public_out = {k: v for k, v in out.items() if k not in {"all_results", "throughput_by_ip"}}
-    (DOCS / "full.json").write_text(json.dumps(scrub_published({**public_out, "current": current, "standby": standby, "state": state, "history": history}), ensure_ascii=False, indent=2), encoding="utf-8")
-    (DOCS / "dns-records.json").write_text(json.dumps([{
-        "type": "A",
-        "name": RECORD_NAME.split(".")[0],
-        "content": current["ip"],
-        "proxied": False,
-        "ttl": 300,
-        "risk": current.get("risk"),
-        "latency_ms": current.get("latency_ms"),
-        "port": current.get("portRemote", 443),
-        "selection_reason": current.get("selection_reason"),
-    }], ensure_ascii=False, indent=2), encoding="utf-8")
+    (DOCS / "full.json").write_text(json.dumps(scrub_published({**public_out, "current": current, "standby": standby, "state": published_state, "history": history}), ensure_ascii=False, indent=2), encoding="utf-8")
+    (DOCS / "dns-records.json").write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
     (DOCS / "kv-manifest.json").write_text(json.dumps({
         "result_json": "docs/full.json",
         "current_json": "docs/current.json",
@@ -1895,6 +1963,7 @@ def write_outputs(out: dict, current: dict, state: dict, history: list[dict], th
         "all_txt": "docs/all.txt",
         "sg_txt": "docs/sg.txt",
         "de_txt": "docs/de.txt",
+        "us_txt": "docs/us.txt",
         "best_txt": "docs/best.txt",
         "base64_txt": "docs/base64.txt",
         "v2ray_txt": "docs/v2ray.txt",
@@ -2173,15 +2242,25 @@ def main() -> None:
     valid = [x for x in verified if is_target_region(x)]
     valid.sort(key=rank_key)
     valid = limit_asn_spread(valid, keep={previous_ip} if previous_ip else None)
-    current, state, switch_history = select_current(valid, results, hard_failed=e2e_excluded)
+    primary_valid = [x for x in valid if item_country(x) in PRIMARY_COUNTRIES]
+    if not primary_valid:
+        raise SystemExit(
+            f"no valid candidate in primary/DNS countries {sorted(PRIMARY_COUNTRIES)}; "
+            "refusing to publish; live data left unchanged"
+        )
+    current, state, switch_history = select_current(primary_valid, results, hard_failed=e2e_excluded)
     out = {
         "summary": {
             "source_count": len(source_stats),
             "sources": source_stats,
             "candidate_filter": "third-party ProxyIP only; Cloudflare official IP ranges excluded; IPv4 only; text/domain sources, manual allowlist and denylist supported; target exit region enforced; cmliu-valid candidates must pass the end-to-end 1034 check through the edgetunnel Worker or they are excluded",
             "target_countries": sorted(TARGET_COUNTRIES),
+            "primary_countries": sorted(PRIMARY_COUNTRIES),
+            "dns_always_countries": list(DNS_ALWAYS_COUNTRIES),
+            "dns_optional_countries": list(DNS_OPTIONAL_COUNTRIES),
+            "dns_include_sg": DNS_INCLUDE_SG,
             "preferred_colos": PREFERRED_COLOS,
-            "selection_policy": "single stable current IP; keep while healthy and still in target region; fail over only after consecutive validation failures",
+            "selection_policy": "primary is one stable IP from DE/US that is always published to DNS; DE and US each get one DNS A record; SG is always selected/stored but only written to DNS when PROXYIP_DNS_INCLUDE_SG is enabled",
             "ranking": "four stages (local RTT/jitter, rolling stability, throughput, local probe overlay): quality gate first (bot score >= min, target region, no corporateProxy/verifiedBot, third-party verification, local handshake latency <= max, jitter <= max, enough probe samples, 7d success rate), then effective latency = blended local P50 + jitter weight + stability penalty + transfer time of a fixed payload; bot score only breaks ties inside the gate",
             "latency_metric": "local TCP+TLS handshake P50 in ms; third-party checker round trip kept as api_latency_ms; measured download throughput folded in as transfer time",
             "probe": {
