@@ -60,10 +60,10 @@ jobs:
           # 既防 $(...) 注入，测试步骤也不继承 CHECK_APIS。
           CHECK_APIS_VALUE: ${{ secrets.CHECK_APIS != '' && secrets.CHECK_APIS || 'https://check.proxyip.cmliussss.net/check,https://api.check.proxyip.cmliussss.net/check' }}
         run: |
-          # 目标地区 SG+DE：只对生成与本地校验生效，单元测试保持默认 US 夹具。
+          # 生成、校验和单元测试使用同一份 SG+DE / sgde 产物，不能落回默认 US。
           PROXYIP_TARGET_COUNTRIES="SG,DE" PROXYIP_PREFERRED_COLOS="SIN,FRA" PROXYIP_RECORD_NAME="sgde.181300.xyz" CHECK_APIS="$CHECK_APIS_VALUE" python3 build_dataset.py
           PROXYIP_TARGET_COUNTRIES="SG,DE" PROXYIP_RECORD_NAME="sgde.181300.xyz" python3 scripts/validate_outputs.py
-          python3 -m unittest discover -s tests
+          PROXYIP_TARGET_COUNTRIES="SG,DE" PROXYIP_RECORD_NAME="sgde.181300.xyz" python3 -m unittest discover -s tests
 
       - name: Deploy Worker and set Worker secret
         env:
