@@ -9,7 +9,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 1822.412973125088,
+      "penalty": 1201.4281374297689,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 201011,
@@ -17,11 +17,11 @@
       "exit_ip": "81.95.4.187",
       "country": "DE",
       "city": "Nuremberg",
-      "candidate_colo": "SEA",
+      "candidate_colo": "IAD",
       "exit_colo": "FRA",
       "colo": "FRA"
     },
-    "latency_ms": 310,
+    "latency_ms": 206,
     "port": 443,
     "selection_reason": "kept_current_ip_still_healthy"
   }
