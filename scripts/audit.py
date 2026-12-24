@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from _common import LIST_DOMAIN, PROXY_DOMAIN, fetch, hmac_token, kv_namespace_i
 
 HEALTH_RETRY_ATTEMPTS = 10
 HEALTH_RETRY_DELAY_S = 10
-TARGET_COUNTRIES = {"US"}
+TARGET_COUNTRIES = {x.strip().upper() for x in os.environ.get("PROXYIP_TARGET_COUNTRIES", "US").split(",") if x.strip()}
 
 
 def assert_true(condition: bool, message: str) -> None:

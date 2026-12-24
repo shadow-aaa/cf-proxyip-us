@@ -1,7 +1,7 @@
-name = "cf-proxyip-us"
+name = "sgde-edge"
 main = "worker.js"
 compatibility_date = "2026-05-27"
-workers_dev = false
+workers_dev = true
 preview_urls = false
 
 [observability]
@@ -9,4 +9,4 @@ enabled = true
 
 [[kv_namespaces]]
 binding = "PROXYIP_KV"
-id = "6d911271a65f4e67a39e22d991edb961"
+id = "9af18827a6ca483fa9fc919fe3b8c2aa"

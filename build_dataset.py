@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 SOURCES = [
-    {"name": "zip.cm.edu.kg/all.txt", "url": "https://zip.cm.edu.kg/all.txt", "countries": {"US"}, "ports": {443}},
+    {"name": "zip.cm.edu.kg/all.txt", "url": "https://zip.cm.edu.kg/all.txt", "countries": {"SG", "DE"}, "ports": {443}},
 ]
 
 PROXYIP_DOMAIN_SOURCES = [
@@ -84,6 +84,7 @@ CURRENT_MAX_LATENCY_MS = int(os.environ.get("PROXYIP_CURRENT_MAX_LATENCY_MS", "2
 SWITCH_COOLDOWN_HOURS = int(os.environ.get("PROXYIP_SWITCH_COOLDOWN_HOURS", "6"))
 TARGET_COUNTRIES = {x.strip().upper() for x in os.environ.get("PROXYIP_TARGET_COUNTRIES", "US").split(",") if x.strip()}
 PREFERRED_COLOS = [x.strip().upper() for x in os.environ.get("PROXYIP_PREFERRED_COLOS", "IAD").split(",") if x.strip()]
+RECORD_NAME = os.environ.get("PROXYIP_RECORD_NAME", "proxyip.leilaomi.cc.cd")
 BEST_COUNT = 20
 STANDBY_COUNT = 10
 
@@ -1534,7 +1535,7 @@ def write_outputs(out: dict, current: dict, state: dict, history: list[dict], th
     (DOCS / "full.json").write_text(json.dumps(scrub_published({**public_out, "current": current, "standby": standby, "state": state, "history": history}), ensure_ascii=False, indent=2), encoding="utf-8")
     (DOCS / "dns-records.json").write_text(json.dumps([{
         "type": "A",
-        "name": "proxyip",
+        "name": RECORD_NAME.split(".")[0],
         "content": current["ip"],
         "proxied": False,
         "ttl": 300,
