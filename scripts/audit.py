@@ -72,6 +72,14 @@ def main() -> None:
     status, body = fetch(f"{LIST_DOMAIN}/current.txt?r={int(time.time())}", token)
     assert_true(status == 200 and body.strip() == current, f"live current.txt mismatch: {status} {body[:120]}")
 
+    # Country list endpoints: all.txt is the SG+DE union; sg.txt/de.txt are per-country subsets.
+    for path, filename in (("/all.txt", "docs/all.txt"), ("/sg.txt", "docs/sg.txt"), ("/de.txt", "docs/de.txt")):
+        status, body = fetch(f"{LIST_DOMAIN}{path}?r={int(time.time())}", token)
+        expected = [x.strip() for x in Path(filename).read_text(encoding="utf-8").splitlines() if x.strip()]
+        live = [x.strip() for x in body.splitlines() if x.strip()]
+        assert_true(status == 200, f"live {path} failed: {status} {body[:120]}")
+        assert_true(live == expected, f"live {path} mismatch: got {len(live)}, want {len(expected)}")
+
     # Worker isolate 会把 result_json 缓存 60 秒（RESULT_CACHE_TTL_MS），刚同步完 KV 时可能读到旧值；
     # 最多重试约 90 秒，仍不一致才判失败。
     health: dict = {}
@@ -101,11 +109,14 @@ def main() -> None:
     assert_true(status_noauth == 403, f"Unauthenticated request should be rejected but got HTTP {status_noauth}")
 
     # KV consistency check
-    try:
-        kv_current = kv_get("current_txt")
-        assert_true(kv_current == current, f"KV current_txt mismatch: {kv_current} != {current}")
-    except Exception as exc:
-        raise RuntimeError(f"KV audit failed: {exc}") from exc
+    kv_checks = [("current_txt", "docs/current.txt"), ("sg_txt", "docs/sg.txt"), ("de_txt", "docs/de.txt")]
+    for key, filename in kv_checks:
+        try:
+            kv_value = kv_get(key)
+            expected = Path(filename).read_text(encoding="utf-8").strip()
+            assert_true(kv_value.strip() == expected, f"KV {key} mismatch")
+        except Exception as exc:
+            raise RuntimeError(f"KV audit failed for {key}: {exc}") from exc
 
     print(json.dumps({
         "ok": True,

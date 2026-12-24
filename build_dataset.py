@@ -498,7 +498,7 @@ def check_https_direct(ip: str, timeout: int = 8, deadline: float | None = None)
                 "success": True,
                 "supports_ipv4": True,
                 "latency_ms": latency,
-                # trace 没给 loc 就是未知，不能默认 US，否则非目标地区 IP 会混进 us.txt
+                # trace 没给 loc 就是未知，不能默认 US，否则非目标地区 IP 会混进 all.txt
                 "country": country,
                 "colo": None,
                 "cf_bot_score": None,
@@ -798,6 +798,7 @@ def stability_for(history: dict, ip: str) -> dict:
 def enrich(item: dict, source_meta: dict | None = None, stability: dict | None = None) -> dict:
     source_meta = source_meta or {}
     ex = exit_info(item)
+    candidate_colo = item.get("colo")
     bm = ex.get("botManagement") or {}
     score = bm.get("score")
     corporate = bool(bm.get("corporateProxy"))
@@ -821,10 +822,13 @@ def enrich(item: dict, source_meta: dict | None = None, stability: dict | None =
         # 兜底验证拿不到出口地区时保持未知，不能用来源提示冒充已验证地区
         "country": ex.get("country") or (None if fallback else source_meta.get("country_hint")),
         "city": ex.get("city"),
-        "candidate_colo": item.get("colo"),
+        "candidate_colo": candidate_colo,
         "exit_colo": ex.get("colo"),
-        "colo": ex.get("colo") or item.get("colo"),
+        "colo": ex.get("colo") or candidate_colo,
     }
+    # 对外列表里的 colo 必须是出口 IP 的 colo；原来的 item.colo 往往是检测
+    # 入口看到的值（常见为 IAD），只保留在 risk.candidate_colo 作溯源。
+    item["colo"] = item["risk"]["colo"]
     score_item(item)
     return item
 
@@ -1509,12 +1513,17 @@ def write_outputs(out: dict, current: dict, state: dict, history: list[dict], th
     DOCS.mkdir(exist_ok=True)
     valid = out["valid_ips"]
     ips = [x["ip"] for x in valid]
+    countries = {
+        "SG": [x["ip"] for x in valid if ((x.get("risk") or {}).get("country") or "").upper() == "SG"],
+        "DE": [x["ip"] for x in valid if ((x.get("risk") or {}).get("country") or "").upper() == "DE"],
+    }
     standby = diverse_candidates(valid, current, STANDBY_COUNT, STANDBY_MAX_PER_ASN)
     recommended_top5 = [current] + diverse_candidates(valid, current, 4, TOP5_MAX_PER_ASN)
     top5 = [x["ip"] for x in recommended_top5 if x.get("ip")]
 
     (DOCS / "all.txt").write_text("\n".join(ips) + ("\n" if ips else ""), encoding="utf-8")
-    (DOCS / "us.txt").write_text("\n".join(ips) + ("\n" if ips else ""), encoding="utf-8")
+    (DOCS / "sg.txt").write_text("\n".join(countries["SG"]) + ("\n" if countries["SG"] else ""), encoding="utf-8")
+    (DOCS / "de.txt").write_text("\n".join(countries["DE"]) + ("\n" if countries["DE"] else ""), encoding="utf-8")
     (DOCS / "best.txt").write_text("\n".join(ips[:BEST_COUNT]) + ("\n" if ips else ""), encoding="utf-8")
     (DOCS / "standby.txt").write_text("\n".join(x["ip"] for x in standby) + ("\n" if standby else ""), encoding="utf-8")
     (DOCS / "top5.txt").write_text("\n".join(top5) + ("\n" if top5 else ""), encoding="utf-8")
@@ -1551,7 +1560,8 @@ def write_outputs(out: dict, current: dict, state: dict, history: list[dict], th
         "standby_txt": "docs/standby.txt",
         "top5_txt": "docs/top5.txt",
         "all_txt": "docs/all.txt",
-        "us_txt": "docs/us.txt",
+        "sg_txt": "docs/sg.txt",
+        "de_txt": "docs/de.txt",
         "best_txt": "docs/best.txt",
         "base64_txt": "docs/base64.txt",
         "v2ray_txt": "docs/v2ray.txt",

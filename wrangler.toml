@@ -7,6 +7,10 @@ preview_urls = false
 [observability]
 enabled = true
 
+[vars]
+PROXYIP_TARGET_COUNTRIES = "SG,DE"
+PROXYIP_RECORD_NAME = "sgde.181300.xyz"
+
 [[kv_namespaces]]
 binding = "PROXYIP_KV"
 id = "9af18827a6ca483fa9fc919fe3b8c2aa"

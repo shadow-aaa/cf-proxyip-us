@@ -19,12 +19,14 @@ const TEXT_KEY_BY_PATH = {
   "/current.txt": "current_txt",
   "/standby.txt": "standby_txt",
   "/all.txt": "all_txt",
-  "/us.txt": "us_txt",
+  "/sg.txt": "sg_txt",
+  "/de.txt": "de_txt",
   "/best.txt": "best_txt",
   "/top5.txt": "top5_txt",
   "/v2ray.txt": "v2ray_txt",
   "/base64.txt": "base64_txt",
 };
+const COUNTRY_TEXT_PATHS = { "/sg.txt": "SG", "/de.txt": "DE" };
 let rateRequestCount = 0;
 let cachedResult = null;
 let cachedResultAt = 0;
@@ -64,7 +66,7 @@ function cleanupRateBuckets(now = Date.now()) {
   }
 }
 
-const TEXT_PATHS = new Set(["/current.txt", "/standby.txt", "/all.txt", "/us.txt", "/best.txt", "/top5.txt", "/v2ray.txt", "/base64.txt"]);
+const TEXT_PATHS = new Set(["/current.txt", "/standby.txt", "/all.txt", "/sg.txt", "/de.txt", "/best.txt", "/top5.txt", "/v2ray.txt", "/base64.txt"]);
 const JSON_PATHS = new Set(["/current.json", "/state.json", "/history.json", "/full.json"]);
 const BLOCKED_UA = /(bot|spider|crawler|scrapy|python-requests|aiohttp|curl|wget|go-http-client|httpx|masscan|zgrab|nuclei|semrush|ahrefs|bytespider|petalbot|yandex|bingbot|googlebot)/i;
 
@@ -84,6 +86,8 @@ export default {
     if (request.method === "OPTIONS") return withHeaders(new Response(null, { status: 204 }));
     if (request.method !== "GET" && request.method !== "HEAD") return withHeaders(new Response("Method not allowed", { status: 405 }));
     if (url.pathname === "/robots.txt") return reply(text("User-agent: *\nDisallow: /\n", false));
+    // 兼容旧链接：旧版把全部列表发布成 /us.txt，现在内容实际是多地区合并池，统一到 /all.txt。
+    if (url.pathname === "/us.txt") return reply(Response.redirect(new URL("/all.txt", url).toString(), 302));
 
     // /health is a minimal public health check. Detailed health requires auth.
     if (url.pathname === "/health") {
@@ -187,7 +191,15 @@ export default {
 
     if (url.pathname === "/current.txt") return reply(withEtag(text(lines(currentIp(result) ? [currentIp(result)] : []), true, false, 60), etag));
     if (url.pathname === "/standby.txt") return reply(withEtag(text(lines(standby(result).map((item) => item.ip).filter(Boolean)), true), etag));
-    if (url.pathname === "/all.txt" || url.pathname === "/us.txt") return reply(withEtag(text(lines(ips), true), etag));
+    if (url.pathname === "/all.txt") return reply(withEtag(text(lines(ips), true), etag));
+    const country = COUNTRY_TEXT_PATHS[url.pathname];
+    if (country) {
+      const subset = valid
+        .filter((item) => String(item.risk?.country || "").toUpperCase() === country)
+        .map((item) => item.ip)
+        .filter(Boolean);
+      return reply(withEtag(text(lines(subset), true), etag));
+    }
     if (url.pathname === "/best.txt") {
       const n = Math.min(Math.max(Number.parseInt(url.searchParams.get("n") || "20", 10) || 20, 1), 100);
       return reply(withEtag(text(lines(ips.slice(0, n)), true), etag));
@@ -199,7 +211,7 @@ export default {
     if (url.pathname === "/history.json") return reply(withEtag(json(result.history || [], true), etag));
     if (url.pathname === "/full.json") return reply(withEtag(json(result, true), etag));
 
-    return reply(html(renderHome(result, url), await issueAccessCookie(env)));
+    return reply(html(renderHome(result, url, env), await issueAccessCookie(env)));
   }
 };
 
@@ -409,7 +421,7 @@ function escapeHtml(value) {
 
 // ── Homepage ──
 
-function renderHome(result, url) {
+function renderHome(result, url, env = {}) {
   const s = result.summary || {};
   const valid = Array.isArray(result.valid_ips) ? result.valid_ips : [];
   const current = currentIp(result);
@@ -420,9 +432,21 @@ function renderHome(result, url) {
   const asnSet = new Set(valid.map(i => i.risk?.asn).filter(Boolean));
   const sourceCount = s.source_count || s.sources?.length || 1;
   const avgLatency = valid.length > 0 ? Math.round(valid.reduce((sum, v) => sum + (v.latency_ms ?? 0), 0) / valid.length) : null;
-  const rows = valid.slice(0, 30).map((item, i) =>
-    `<tr><td>${i + 1}</td><td><code>${escapeHtml(item.ip)}</code></td><td>${escapeHtml(item.portRemote || 443)}</td><td>${escapeHtml(item.colo || "")}</td><td>${escapeHtml(item.latency_ms ?? "")}</td></tr>`
+  const targetRaw = env.PROXYIP_TARGET_COUNTRIES || (Array.isArray(s.target_countries) ? s.target_countries.join(",") : "");
+  const targetCountries = String(targetRaw).split(",").map(c => c.trim().toUpperCase()).filter(Boolean);
+  const targetLabel = targetCountries.length ? targetCountries.join("/") : "Multi-region";
+  const recordName = env.PROXYIP_RECORD_NAME || s.record_name || "sgde.181300.xyz";
+  const listOrigin = url.origin;
+  const countByCountry = (country) => valid.filter(item => String(item.risk?.country || "").toUpperCase() === country).length;
+  const countryChips = targetCountries.map(country =>
+    `<span class="status-chip info">${escapeHtml(country)}: <b>${countByCountry(country)}</b></span>`
   ).join("");
+  const rows = valid.slice(0, 30).map((item, i) => {
+    const risk = item.risk || {};
+    const country = String(risk.country || "").toUpperCase();
+    const exitColo = risk.exit_colo || risk.colo || item.colo || "";
+    return `<tr><td>${i + 1}</td><td><code>${escapeHtml(item.ip)}</code></td><td>${escapeHtml(item.portRemote || 443)}</td><td>${escapeHtml(country)}</td><td>${escapeHtml(exitColo)}</td><td>${escapeHtml(item.latency_ms ?? "")}</td></tr>`;
+  }).join("");
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -430,7 +454,7 @@ function renderHome(result, url) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow,noarchive">
-<title>ProxyIP US IPv4</title>
+<title>ProxyIP ${escapeHtml(targetLabel)} IPv4</title>
 <style>
 *{box-sizing:border-box}
 body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:960px;margin:40px auto;padding:0 20px;line-height:1.55;color:#111827;background:#fff}
@@ -457,12 +481,13 @@ th{font-weight:600;background:#f9fafb}
 </style>
 </head>
 <body>
-<h1>ProxyIP US IPv4</h1>
-<p class="muted">从 zip.cm.edu.kg、CMLiussss 等多个第三方源收集候选，验证出口为美国 IPv4，再按 RTT、7 天稳定性和下载吞吐排序，选出 1 个稳定主 IP。</p>
-<p>客户端 ProxyIP 填写：<code>proxyip.leilaomi.cc.cd</code>（不要填本页域名）</p>
+<h1>ProxyIP ${escapeHtml(targetLabel)} IPv4</h1>
+<p class="muted">从 zip.cm.edu.kg、CMLiussss 等多个第三方源收集候选，验证出口为 ${escapeHtml(targetLabel)} IPv4，再按 RTT、7 天稳定性和下载吞吐排序，选出 1 个稳定主 IP。</p>
+<p>客户端 ProxyIP 填写：<code>${escapeHtml(recordName)}</code>（不要填本页域名）</p>
 
 <div class="status-row">
   <span class="status-chip ok">✓ 通过验证: <b>${escapeHtml(s.cmliu_ipv4_valid ?? valid.length)}</b></span>
+  ${countryChips}
   <span class="status-chip info">候选池: <b>${escapeHtml(s.total_candidates ?? valid.length)}</b></span>
   <span class="status-chip info">备用数: <b>${standbyCount}</b></span>
   <span class="status-chip info">ASN 分散: <b>${asnSet.size}</b></span>
@@ -484,8 +509,9 @@ th{font-weight:600;background:#f9fafb}
   <li><a href="/current.json">current.json</a></li>
   <li><a href="/standby.txt">standby.txt</a></li>
   <li><a href="/top5.txt">top5.txt</a></li>
-  <li><a href="/all.txt">all.txt</a></li>
-  <li><a href="/us.txt">us.txt</a></li>
+  <li><a href="/all.txt">all.txt（${escapeHtml(targetLabel)} 全部）</a></li>
+  <li><a href="/sg.txt">sg.txt（SG）</a></li>
+  <li><a href="/de.txt">de.txt（DE）</a></li>
   <li><a href="/best.txt">best.txt</a></li>
   <li><a href="/base64.txt">base64.txt</a></li>
   <li><a href="/history.json">history.json</a></li>
@@ -498,15 +524,15 @@ th{font-weight:600;background:#f9fafb}
 <h2>API Token</h2>
 <button onclick="fetchToken()" style="background:#2563eb;color:#fff;border:none;border-radius:8px;padding:10px 20px;cursor:pointer;font-size:14px">生成今日 HMAC Token</button>
 <div id="token-box"><button class="copy-btn" onclick="copyToken()">复制</button><span id="token-value"></span></div>
-<p class="muted">程序化用法：<code>curl -A "Mozilla/5.0" -H "Authorization: Bearer TOKEN" "https://list.leilaomi.cc.cd/current.txt"</code></p>
+<p class="muted">程序化用法：<code>curl -A "Mozilla/5.0" -H "Authorization: Bearer TOKEN" "${escapeHtml(listOrigin)}/current.txt"</code></p>
 
 <h2>IP 列表（前 30）</h2>
 <table>
-<thead><tr><th>#</th><th>IP</th><th>Port</th><th>Colo</th><th>Latency</th></tr></thead>
+<thead><tr><th>#</th><th>IP</th><th>Port</th><th>地区</th><th>出口 Colo</th><th>Latency</th></tr></thead>
 <tbody>${rows}</tbody>
 </table>
 
-<p class="muted" style="margin-top:40px">数据由 GitHub Actions 定时更新 · <a href="https://github.com/LeilaoMi/cf-proxyip-us">源码与说明</a></p>
+<p class="muted" style="margin-top:40px">数据由 GitHub Actions 定时更新 · <a href="https://github.com/shadow-aaa/cf-proxyip-us">源码与说明</a></p>
 
 <script>
 async function fetchToken() {

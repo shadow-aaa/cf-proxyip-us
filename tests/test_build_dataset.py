@@ -687,6 +687,56 @@ class ScrubPublishedTest(unittest.TestCase):
             self.assertEqual(len(full["valid_ips"]), 1)
             self.assertEqual(full["valid_ips"][0]["error"], "via <checker-api>")
 
+    def test_enrich_publishes_exit_colo_not_candidate_colo(self) -> None:
+        item = {
+            "ip": "1.2.3.4",
+            "success": True,
+            "supports_ipv4": True,
+            "latency_ms": 100,
+            "colo": "IAD",
+            "probe_results": {"ipv4": {"exit": {
+                "country": "SG",
+                "colo": "SIN",
+                "asn": 1,
+                "botManagement": {"score": 95, "corporateProxy": False, "verifiedBot": False},
+            }}},
+        }
+        enriched = build_dataset.enrich(item, {"sources": ["test"]})
+        self.assertEqual(enriched["colo"], "SIN")
+        self.assertEqual(enriched["risk"]["colo"], "SIN")
+        self.assertEqual(enriched["risk"]["exit_colo"], "SIN")
+        self.assertEqual(enriched["risk"]["candidate_colo"], "IAD")
+
+    def test_write_outputs_writes_sg_de_lists_and_not_us(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = Path(tmp) / "docs"
+            saved = {"DOCS": build_dataset.DOCS, "IP_HISTORY_PATH": build_dataset.IP_HISTORY_PATH}
+            for name, value in {"DOCS": docs, "IP_HISTORY_PATH": docs / "ip_history.json"}.items():
+                setattr(build_dataset, name, value)
+
+            def restore_docs() -> None:
+                for name, value in saved.items():
+                    setattr(build_dataset, name, value)
+            self.addCleanup(restore_docs)
+
+            sg = make_item("1.1.1.1", country="SG", colo="SIN")
+            de = make_item("2.2.2.2", country="DE", colo="FRA")
+            out = {
+                "valid_ips": [sg, de],
+                "summary": {"checked_at": "2026-12-24T00:00:00+00:00"},
+                "all_results": [],
+            }
+            build_dataset.write_outputs(out, sg, {"current_ip": "1.1.1.1"}, [])
+
+            self.assertEqual((docs / "sg.txt").read_text(encoding="utf-8"), "1.1.1.1\n")
+            self.assertEqual((docs / "de.txt").read_text(encoding="utf-8"), "2.2.2.2\n")
+            self.assertTrue((docs / "all.txt").exists())
+            self.assertFalse((docs / "us.txt").exists())
+            manifest = json.loads((docs / "kv-manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["sg_txt"], "docs/sg.txt")
+            self.assertEqual(manifest["de_txt"], "docs/de.txt")
+            self.assertNotIn("us_txt", manifest)
+
 
 if __name__ == "__main__":
     unittest.main()

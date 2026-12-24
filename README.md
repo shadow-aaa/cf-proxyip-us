@@ -2,7 +2,9 @@
 
 [![ProxyIP Auto Update](https://github.com/LeilaoMi/cf-proxyip-us/actions/workflows/proxyip-auto-update.yml/badge.svg)](https://github.com/LeilaoMi/cf-proxyip-us/actions/workflows/proxyip-auto-update.yml)
 
-自动维护一个**美国出口**的 Cloudflare ProxyIP：GitHub Actions 定时收集第三方 ProxyIP 候选、验证、测速排序，选出 **1 个稳定主 IP** 写进 DNS-only 域名 `proxyip.leilaomi.cc.cd`，同时用 Worker + KV 在 `list.leilaomi.cc.cd` 分发备用池和完整报告。
+自动维护一个**新加坡 + 德国（SG+DE）混合出口池**的 Cloudflare ProxyIP：GitHub Actions 定时收集第三方 ProxyIP 候选、验证、测速排序，选出 **1 个稳定主 IP** 写进 DNS-only 域名 `sgde.181300.xyz`，同时用 Worker + KV 在 `sgde-edge.1492862824.workers.dev` 分发备用池、单地区列表（`/sg.txt`、`/de.txt`）和完整报告。
+
+> 本 fork 的部署目标：`PROXYIP_TARGET_COUNTRIES=SG,DE`，优先 colo `SIN,FRA`；主 IP 会在 SG/DE 候选池中 failover，不是固定单一地区。检测接口使用自建 `sgde-check` Worker（通过 GitHub Secret `CHECK_APIS` 配置）。
 
 > 本文只写机制和默认值，不写死当前 IP、候选数量或延迟。实时数据看 `/health`、`docs/` 或 Actions 日志。
 
@@ -13,15 +15,15 @@
 在 edgetunnel / VLESS Worker 等客户端的 ProxyIP 字段填写：
 
 ```text
-proxyip.leilaomi.cc.cd
+sgde.181300.xyz
 ```
 
 | 域名 | 作用 |
 |---|---|
-| `proxyip.leilaomi.cc.cd` | **实际使用的 ProxyIP**。DNS-only（灰云）单 A 记录，永远只指向 1 个主 IP，TTL 300 |
-| `list.leilaomi.cc.cd` | Worker 数据分发：首页、备用池、报告、Token。**不要**填进 ProxyIP 字段 |
+| `sgde.181300.xyz` | **实际使用的 ProxyIP**。DNS-only（灰云）单 A 记录，永远只指向 1 个主 IP，TTL 300 |
+| `sgde-edge.1492862824.workers.dev` | Worker 数据分发：首页、备用池、报告、Token。**不要**填进 ProxyIP 字段 |
 
-注意：ProxyIP 只在目标网站托管在 Cloudflare 上时才会被用到；访问非 CF 站点时流量直接从你的 Worker 出口发出，与本项目无关。
+> ProxyIP 只在目标网站托管在 Cloudflare 上时才会被用到；访问非 CF 站点时流量直接从你的 Worker 出口发出，与本项目无关。
 
 ## 接口
 
@@ -37,7 +39,8 @@ proxyip.leilaomi.cc.cd
 | `/standby.txt` | 备用池，最多 10 个，同一 ASN 最多 2 个 |
 | `/top5.txt` | 主 IP + 前 4 个备用，同一 ASN 最多 1 个 |
 | `/best.txt` | 排名前 20 |
-| `/all.txt`、`/us.txt` | 全部通过检测的 US 候选（两者相同） |
+| `/all.txt` | 全部通过检测的 SG/DE 候选（按排序） |
+| `/sg.txt`、`/de.txt` | 仅 SG / 仅 DE 的通过检测候选 |
 | `/v2ray.txt`、`/base64.txt` | `all.txt` 的 Base64 编码，**不是**节点订阅 |
 | `/full.json` | 完整报告（来源统计、每个 IP 的质量与测速；不含检测接口地址，发布前已剥掉记录里的 `checker` 字段） |
 | `/state.json`、`/history.json` | failover 状态、主 IP 切换历史 |
@@ -54,9 +57,9 @@ proxyip.leilaomi.cc.cd
 2. **HMAC Token**：`YYYYMMDD-<HMAC-SHA256(secret, YYYYMMDD) hex>`，按 UTC 日期生成；当天和前一天的 Token 都有效（UTC 零点有 24 小时宽限期），使用常量时间比较。
 
 ```bash
-curl -c c.txt -A Mozilla/5.0 https://list.leilaomi.cc.cd/                     # 拿 Cookie
-curl -b c.txt -A Mozilla/5.0 https://list.leilaomi.cc.cd/token                # 拿 Token
-curl -H "Authorization: Bearer <TOKEN>" https://list.leilaomi.cc.cd/all.txt   # 程序化访问
+curl -c c.txt -A Mozilla/5.0 https://sgde-edge.1492862824.workers.dev/                     # 拿 Cookie
+curl -b c.txt -A Mozilla/5.0 https://sgde-edge.1492862824.workers.dev/token                # 拿 Token
+curl -H "Authorization: Bearer <TOKEN>" https://sgde-edge.1492862824.workers.dev/all.txt   # 程序化访问
 ```
 
 - 常见 bot、curl、wget、python-requests 等 UA 在没有合法 Token 时直接 403（Cookie 也不行），所以脚本请用 Bearer Token。UA 由客户端自报，改 UA 就能绕过，这一条只挡默认配置的爬虫。
@@ -87,7 +90,7 @@ GitHub Actions（cron 17 */3 * * * UTC，也可手动触发）
      ├─ git commit/push docs/ 数据快照（线上一变就先提交，失败重试 3 次）
      └─ 线上验证 + audit.py
 
-Cloudflare：Worker cf-proxyip-us（只读 KV 分发，不做扫描）· KV PROXYIP_KV · DNS-only A proxyip.leilaomi.cc.cd
+Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDGE_KV（绑定 PROXYIP_KV）· DNS-only A sgde.181300.xyz
 ```
 
 ## 候选来源
@@ -253,7 +256,7 @@ git add docs/probe_local.json && git commit -m "Refresh local probe" && git push
 
 `CLOUDFLARE_ACCOUNT_ID` 作为普通环境变量写在 workflow 里，它不是密钥。
 
-**KV key**（`docs/kv-manifest.json`）：`result_json`、`current_json`、`current_txt`、`standby_txt`、`top5_txt`、`all_txt`、`us_txt`、`best_txt`、`base64_txt`、`v2ray_txt`、`history_json`、`ip_history_json`、`state_json`。Worker 实际只读前面的文本 key 和 `result_json`，后 3 个是备份。
+**KV key**（`docs/kv-manifest.json`）：`result_json`、`current_json`、`current_txt`、`standby_txt`、`top5_txt`、`all_txt`、`sg_txt`、`de_txt`、`best_txt`、`base64_txt`、`v2ray_txt`、`history_json`、`ip_history_json`、`state_json`。Worker 实际只读前面的文本 key 和 `result_json`，后 3 个是备份。
 
 ## 环境变量
 
@@ -368,7 +371,7 @@ A request to the Cloudflare API (/accounts) failed. Invalid access token [code: 
 另外两类真实报错（2026-12-22 实测）：
 
 - `HTTP 502 Bad Gateway`：Cloudflare API 网关瞬时抖动。脚本已退避重试 3 次（2s/5s/15s），重试耗尽才整轮降级；DNS 同步和 `docs/` 提交不受连坐，下一轮全量重同步。
-- `HTTP 429` 且错误码 `10048`（`your account has reached the free usage limit for this operation for today`）：同账号当日 KV 免费写额度（1,000 次/天，00:00 UTC 重置）用满。本仓每轮只写 13 个 key，额度被吃满先查同账号其他 Worker 的 KV 写入，不要靠重试硬闯。
+- `HTTP 429` 且错误码 `10048`（`your account has reached the free usage limit for this operation for today`）：同账号当日 KV 免费写额度（1,000 次/天，00:00 UTC 重置）用满。本仓每轮只写 14 个 key，额度被吃满先查同账号其他 Worker 的 KV 写入，不要靠重试硬闯。
 
 ### 2. Action 在 DNS 同步阶段失败
 

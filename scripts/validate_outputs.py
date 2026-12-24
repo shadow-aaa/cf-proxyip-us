@@ -36,6 +36,8 @@ def require_ipv4(value: str, label: str) -> None:
 def main() -> None:
     current_lines = read_lines("current.txt")
     all_ips = read_lines("all.txt")
+    sg_ips = read_lines("sg.txt")
+    de_ips = read_lines("de.txt")
     top5 = read_lines("top5.txt")
     standby_lines = read_lines("standby.txt")
     full = read_json("full.json")
@@ -51,6 +53,10 @@ def main() -> None:
     require(len(all_ips) == len(set(all_ips)), "docs/all.txt contains duplicate IPs")
     for index, ip in enumerate(all_ips, 1):
         require_ipv4(ip, f"all.txt line {index}")
+    for filename, ips in (("sg.txt", sg_ips), ("de.txt", de_ips)):
+        require(len(ips) == len(set(ips)), f"docs/{filename} contains duplicate IPs")
+        for index, ip in enumerate(ips, 1):
+            require_ipv4(ip, f"{filename} line {index}")
 
     require(top5, "docs/top5.txt is empty")
     require(top5[0] == current, "docs/top5.txt first row must match current.txt")
@@ -64,6 +70,20 @@ def main() -> None:
     require(summary.get("cmliu_ipv4_valid") == len(all_ips), "full.json valid count does not match all.txt")
     require(len(valid_ips) == len(all_ips), "full.json valid_ips length does not match all.txt")
     require([item.get("ip") for item in valid_ips] == all_ips, "full.json valid_ips order does not match all.txt")
+    expected_by_country = {
+        country: [
+            item.get("ip") for item in valid_ips
+            if (item.get("risk", {}).get("country") or "").upper() == country
+        ]
+        for country in ("SG", "DE")
+    }
+    require(sg_ips == expected_by_country["SG"], "docs/sg.txt does not match valid_ips filtered by SG")
+    require(de_ips == expected_by_country["DE"], "docs/de.txt does not match valid_ips filtered by DE")
+    if TARGET_COUNTRIES and TARGET_COUNTRIES <= {"SG", "DE"}:
+        require(
+            len(all_ips) == len(sg_ips) + len(de_ips),
+            "docs/all.txt must equal the union of sg.txt and de.txt when targets are SG/DE",
+        )
 
     require("latency_metric" in summary, "full.json summary is missing latency_metric")
     require(isinstance(summary.get("probe"), dict), "full.json summary is missing probe settings")
@@ -106,7 +126,13 @@ def main() -> None:
     require(record.get("ttl") == 300, "dns-records.json ttl must be 300")
     require(PROXYIP_RECORD_NAME.split(".")[0] in {record.get("name"), PROXYIP_RECORD_NAME}, "dns-records.json name does not align with PROXYIP_RECORD_NAME")
 
-    print(json.dumps({"ok": True, "current": current, "valid_count": len(all_ips), "target_countries": sorted(TARGET_COUNTRIES)}, ensure_ascii=False))
+    print(json.dumps({
+        "ok": True,
+        "current": current,
+        "valid_count": len(all_ips),
+        "target_countries": sorted(TARGET_COUNTRIES),
+        "country_counts": {"SG": len(sg_ips), "DE": len(de_ips)},
+    }, ensure_ascii=False))
 
 
 if __name__ == "__main__":

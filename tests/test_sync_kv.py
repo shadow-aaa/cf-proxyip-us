@@ -132,7 +132,7 @@ class BuildBulkEntriesTest(unittest.TestCase):
         self.assertEqual(base64.b64decode(entries[1]["value"]), b"hello\n")
         self.assertTrue(all(entry["base64"] for entry in entries))
 
-    def test_real_manifest_has_exactly_the_13_expected_keys(self) -> None:
+    def test_real_manifest_has_exactly_the_14_expected_keys(self) -> None:
         manifest = json.loads(
             Path("docs/kv-manifest.json").read_text(encoding="utf-8")
         )
@@ -140,7 +140,7 @@ class BuildBulkEntriesTest(unittest.TestCase):
             list(manifest),
             [
                 "result_json", "current_json", "current_txt", "standby_txt",
-                "top5_txt", "all_txt", "us_txt", "best_txt", "base64_txt",
+                "top5_txt", "all_txt", "sg_txt", "de_txt", "best_txt", "base64_txt",
                 "v2ray_txt", "history_json", "ip_history_json", "state_json",
             ],
         )
@@ -164,7 +164,7 @@ class BuildBulkEntriesTest(unittest.TestCase):
             Path("docs/kv-manifest.json").read_text(encoding="utf-8")
         )
         self.assertEqual(captured["keys"], list(manifest))
-        self.assertEqual(len(captured["keys"]), 13)
+        self.assertEqual(len(captured["keys"]), 14)
 
     def test_missing_file_fails_before_any_request(self) -> None:
         with self.assertRaises(RuntimeError):
