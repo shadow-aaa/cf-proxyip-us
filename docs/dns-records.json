@@ -9,7 +9,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 1820.5380044223325,
+      "penalty": 1693.19688191112,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 58087,
@@ -21,7 +21,7 @@
       "exit_colo": "FRA",
       "colo": "FRA"
     },
-    "latency_ms": 248,
+    "latency_ms": 237,
     "port": 443,
     "selection_reason": "kept_current_ip_still_healthy"
   }
