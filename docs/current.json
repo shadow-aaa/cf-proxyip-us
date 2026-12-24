@@ -1,27 +1,27 @@
 {
   "current": {
     "ip": "81.95.4.189",
-    "latency_ms": 251,
-    "rtt_p50_ms": 251,
-    "rtt_jitter_ms": 17,
+    "latency_ms": 248,
+    "rtt_p50_ms": 248,
+    "rtt_jitter_ms": 12,
     "rtt_samples": 3,
     "rtt_ok": true,
-    "api_latency_ms": 652,
-    "throughput_mbps": 9.062,
-    "eff_throughput_mbps": 9.062,
+    "api_latency_ms": 617,
+    "throughput_mbps": 8.583,
+    "eff_throughput_mbps": 8.583,
     "throughput_source": "measured",
     "local_rtt_p50_ms": null,
     "stability": {
-      "check_count": 8,
+      "check_count": 9,
       "success_rate_7d": 1.0,
       "effective_success_rate": 1.0,
-      "avg_latency_ms_recent": 262.5,
+      "avg_latency_ms_recent": 264.88,
       "gate_ok": true,
       "cold_start": false
     },
     "e2e": {
       "verdict": "OK",
-      "latency_ms": 1775,
+      "latency_ms": 1759,
       "colo": "FRA"
     },
     "portRemote": 443,
@@ -33,7 +33,7 @@
     "source_domains": [],
     "source_type": null,
     "source_count": 2,
-    "stable_score": 998552,
+    "stable_score": 998498,
     "verification_method": "cmliu",
     "selection_reason": "kept_current_ip_still_healthy",
     "risk": {
@@ -47,7 +47,7 @@
       "city": "Nuremberg",
       "candidate_colo": "MSP",
       "exit_colo": "FRA",
-      "penalty": 1447.8632200397262
+      "penalty": 1502.1293859955726
     }
   },
   "state": {
@@ -56,8 +56,8 @@
     "failure_count": 0,
     "first_selected_at": "2026-12-24T06:52:47.561187+00:00",
     "last_switch_at": "2026-12-24T06:52:47.561187+00:00",
-    "last_success_at": "2026-12-24T12:55:48.923343+00:00",
-    "last_checked_at": "2026-12-24T12:55:48.923343+00:00",
+    "last_success_at": "2026-12-24T13:38:47.327466+00:00",
+    "last_checked_at": "2026-12-24T13:38:47.327466+00:00",
     "last_error": null,
     "failover_threshold": 2,
     "previous_ip": "45.142.106.5",
@@ -68,17 +68,19 @@
     "switch_cooldown_hours": 6,
     "selected_by_country": {
       "DE": "81.95.4.189",
-      "US": "20.106.211.232",
-      "SG": "164.52.2.100"
+      "US": "35.239.174.101",
+      "SG": "164.52.2.99"
     },
     "dns_ips": [
       "81.95.4.189",
-      "20.106.211.232"
+      "35.239.174.101",
+      "164.52.2.99"
     ],
     "dns_countries": [
       "DE",
-      "US"
+      "US",
+      "SG"
     ],
-    "dns_include_sg": false
+    "dns_include_sg": true
   }
 }

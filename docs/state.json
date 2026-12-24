@@ -4,8 +4,8 @@
   "failure_count": 0,
   "first_selected_at": "2026-12-24T06:52:47.561187+00:00",
   "last_switch_at": "2026-12-24T06:52:47.561187+00:00",
-  "last_success_at": "2026-12-24T12:55:48.923343+00:00",
-  "last_checked_at": "2026-12-24T12:55:48.923343+00:00",
+  "last_success_at": "2026-12-24T13:38:47.327466+00:00",
+  "last_checked_at": "2026-12-24T13:38:47.327466+00:00",
   "last_error": null,
   "failover_threshold": 2,
   "previous_ip": "45.142.106.5",
@@ -16,16 +16,18 @@
   "switch_cooldown_hours": 6,
   "selected_by_country": {
     "DE": "81.95.4.189",
-    "US": "20.106.211.232",
-    "SG": "164.52.2.100"
+    "US": "35.239.174.101",
+    "SG": "164.52.2.99"
   },
   "dns_ips": [
     "81.95.4.189",
-    "20.106.211.232"
+    "35.239.174.101",
+    "164.52.2.99"
   ],
   "dns_countries": [
     "DE",
-    "US"
+    "US",
+    "SG"
   ],
-  "dns_include_sg": false
+  "dns_include_sg": true
 }
