@@ -233,7 +233,14 @@ git add docs/probe_local.json && git commit -m "Refresh local probe" && git push
 - 环境：Node 24、Python 3.12（workflow 里用 setup-node / setup-python 固定）；wrangler 按 `package-lock.json` 用 `npm ci` 安装，要求 Node ≥ 22.12（`package.json` 的 `engines`）。
 - `wrangler deploy` 在写 KV / DNS 之前，Node 或 wrangler 出问题时线上数据保持不变。KV / DNS 同步各自记录失败、不互相连坐：任一同步失败，另一个照常执行，`docs/` 快照照常提交推送，最后以非零退出码报降级（跳过线上验证和审计，避免拿旧数据误导排障），下一轮全量重同步自愈。KV / DNS 双双失败且双双确认没写上线上（同步脚本退出码 3）时不提交快照，未确认的切换不推进 state；任一路可能已部分写入时照常提交，下一轮全量重同步对账。KV 同步走 bulk 接口一次写全部 15 个 key；502 等瞬时错误退避重试 3 次，响应报 `unsuccessful_keys` 时只重试失败的 key；429 且错误码 10048 是当日免费额度用满（00:00 UTC 重置），不重试。
 - **PR 检查**（`.github/workflows/ci.yml`，PR 和 main）：语法检查、单元测试、`npm ci`、`wrangler deploy --dry-run`，不需要 secret。Dependabot 升级 wrangler 或 Actions 的 PR 也会经过它；`security.yml` 另跑 gitleaks、semgrep、zizmor、dependency-review、ruff、basedpyright。
-- 一轮通常 3–5 分钟，测速约经第三方代理下载 300MB。
+- 一轮通常 5–10 分钟，测速约经第三方代理下载 300MB。
+
+### SG 是否写入 DNS 的开关
+
+- DE、US 始终各写入 1 条 A 记录；SG 每轮仍会选出，保存在 `docs/sg.txt`、`docs/state.json` 的 `selected_by_country.SG` 和 KV 的 `sg_txt` 中，只有开关打开时才额外写入 DNS。
+- 默认关闭：`PROXYIP_DNS_INCLUDE_SG` 未设置或为 `false` 时，`sgde.181300.xyz` 通常解析为 2 个 IP（DE、US）；打开后解析为 3 个 IP（DE、US、SG，前提是当轮有有效 SG 候选）。
+- 切换方式：GitHub 仓库 `Settings → Secrets and variables → Actions → Variables` 新增/修改变量 `PROXYIP_DNS_INCLUDE_SG` 为 `true` 或 `false`，下一轮生效；也可在 Actions 页面手动运行 `ProxyIP Auto Update` 时填 `include_sg` 输入临时覆盖（优先级：手动输入 > 仓库变量 > false）。
+- 每次同步会按开关结果对齐 Cloudflare 里的全部 A 记录：打开时创建 SG 记录，关闭时删除已有 SG 记录；当前主 IP 始终是 DE/US 之一，并始终包含在 DNS 里。
 
 ## 配置
 
