@@ -2,23 +2,27 @@
   {
     "type": "A",
     "name": "sgde",
-    "content": "51.81.209.10",
+    "content": "45.142.106.5",
     "proxied": false,
     "ttl": 300,
     "risk": {
-      "grade": "unknown",
-      "cf_bot_score": null,
-      "corporate_proxy": null,
-      "verified_bot": null,
-      "asn": 16276,
-      "as_organization": "OVH US LLC",
-      "country": "US",
-      "city": "Hillsboro",
-      "colo": null,
-      "stale": true
+      "cf_bot_score": 99,
+      "corporate_proxy": false,
+      "verified_bot": false,
+      "penalty": 1523.1746497612899,
+      "grade": "low",
+      "verification_method": "cmliu",
+      "asn": 58087,
+      "as_organization": "Datalix",
+      "exit_ip": "45.142.106.5",
+      "country": "DE",
+      "city": "Frankfurt am Main",
+      "candidate_colo": "IAD",
+      "exit_colo": "FRA",
+      "colo": "FRA"
     },
-    "latency_ms": 124,
+    "latency_ms": 186,
     "port": 443,
-    "selection_reason": "kept_until_failure_threshold"
+    "selection_reason": "failover_to_best_candidate"
   }
 ]

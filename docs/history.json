@@ -1,5 +1,29 @@
 [
   {
+    "switched_at": "2026-12-24T05:51:16.387014+00:00",
+    "from": "51.81.209.10",
+    "to": "45.142.106.5",
+    "reason": "current_failed_threshold",
+    "failure_count": 2,
+    "new_score": 998477,
+    "new_risk": {
+      "cf_bot_score": 99,
+      "corporate_proxy": false,
+      "verified_bot": false,
+      "penalty": 1523.1746497612899,
+      "grade": "low",
+      "verification_method": "cmliu",
+      "asn": 58087,
+      "as_organization": "Datalix",
+      "exit_ip": "45.142.106.5",
+      "country": "DE",
+      "city": "Frankfurt am Main",
+      "candidate_colo": "IAD",
+      "exit_colo": "FRA",
+      "colo": "FRA"
+    }
+  },
+  {
     "switched_at": "2026-10-03T20:18:58.259569+00:00",
     "from": "43.170.25.96",
     "to": "51.81.209.10",
