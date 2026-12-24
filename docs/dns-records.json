@@ -9,7 +9,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 1523.1746497612899,
+      "penalty": 1820.5380044223325,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 58087,
@@ -17,12 +17,12 @@
       "exit_ip": "45.142.106.5",
       "country": "DE",
       "city": "Frankfurt am Main",
-      "candidate_colo": "IAD",
+      "candidate_colo": "MSP",
       "exit_colo": "FRA",
       "colo": "FRA"
     },
-    "latency_ms": 186,
+    "latency_ms": 248,
     "port": 443,
-    "selection_reason": "failover_to_best_candidate"
+    "selection_reason": "kept_current_ip_still_healthy"
   }
 ]

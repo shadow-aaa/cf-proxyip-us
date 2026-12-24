@@ -4,9 +4,14 @@
   "failure_count": 0,
   "first_selected_at": "2026-12-24T05:51:16.387014+00:00",
   "last_switch_at": "2026-12-24T05:51:16.387014+00:00",
-  "last_success_at": "2026-12-24T05:51:16.387014+00:00",
-  "last_checked_at": "2026-12-24T05:51:16.387014+00:00",
+  "last_success_at": "2026-12-24T06:12:57.467132+00:00",
+  "last_checked_at": "2026-12-24T06:12:57.467132+00:00",
   "last_error": null,
   "failover_threshold": 2,
-  "previous_ip": "51.81.209.10"
+  "previous_ip": "51.81.209.10",
+  "quality_threshold": {
+    "min_bot_score": 80,
+    "max_latency_ms": 2500
+  },
+  "switch_cooldown_hours": 6
 }
