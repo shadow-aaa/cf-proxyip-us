@@ -5,11 +5,12 @@
     "content": "81.95.4.189",
     "proxied": false,
     "ttl": 300,
+    "country": "DE",
     "risk": {
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 1201.4281374297689,
+      "penalty": 1447.8632200397262,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 201011,
@@ -17,12 +18,39 @@
       "exit_ip": "81.95.4.187",
       "country": "DE",
       "city": "Nuremberg",
-      "candidate_colo": "IAD",
+      "candidate_colo": "MSP",
       "exit_colo": "FRA",
       "colo": "FRA"
     },
-    "latency_ms": 206,
+    "latency_ms": 251,
     "port": 443,
     "selection_reason": "kept_current_ip_still_healthy"
+  },
+  {
+    "type": "A",
+    "name": "sgde",
+    "content": "20.106.211.232",
+    "proxied": false,
+    "ttl": 300,
+    "country": "US",
+    "risk": {
+      "cf_bot_score": 99,
+      "corporate_proxy": false,
+      "verified_bot": false,
+      "penalty": 368.19888834426763,
+      "grade": "low",
+      "verification_method": "cmliu",
+      "asn": 8075,
+      "as_organization": "Microsoft Corporation",
+      "exit_ip": "20.106.211.232",
+      "country": "US",
+      "city": "Dulles Town Center",
+      "candidate_colo": "MSP",
+      "exit_colo": "IAD",
+      "colo": "IAD"
+    },
+    "latency_ms": 71,
+    "port": 443,
+    "selection_reason": "best_us_representative"
   }
 ]

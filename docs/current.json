@@ -1,27 +1,27 @@
 {
   "current": {
     "ip": "81.95.4.189",
-    "latency_ms": 206,
-    "rtt_p50_ms": 206,
-    "rtt_jitter_ms": 14,
+    "latency_ms": 251,
+    "rtt_p50_ms": 251,
+    "rtt_jitter_ms": 17,
     "rtt_samples": 3,
     "rtt_ok": true,
-    "api_latency_ms": 597,
-    "throughput_mbps": 11.213,
-    "eff_throughput_mbps": 11.213,
+    "api_latency_ms": 652,
+    "throughput_mbps": 9.062,
+    "eff_throughput_mbps": 9.062,
     "throughput_source": "measured",
     "local_rtt_p50_ms": null,
     "stability": {
-      "check_count": 7,
+      "check_count": 8,
       "success_rate_7d": 1.0,
       "effective_success_rate": 1.0,
-      "avg_latency_ms_recent": 270.57,
+      "avg_latency_ms_recent": 262.5,
       "gate_ok": true,
       "cold_start": false
     },
     "e2e": {
       "verdict": "OK",
-      "latency_ms": 636,
+      "latency_ms": 1775,
       "colo": "FRA"
     },
     "portRemote": 443,
@@ -33,7 +33,7 @@
     "source_domains": [],
     "source_type": null,
     "source_count": 2,
-    "stable_score": 998799,
+    "stable_score": 998552,
     "verification_method": "cmliu",
     "selection_reason": "kept_current_ip_still_healthy",
     "risk": {
@@ -45,9 +45,9 @@
       "as_organization": "F3 Netze e.V.",
       "country": "DE",
       "city": "Nuremberg",
-      "candidate_colo": "IAD",
+      "candidate_colo": "MSP",
       "exit_colo": "FRA",
-      "penalty": 1201.4281374297689
+      "penalty": 1447.8632200397262
     }
   },
   "state": {
@@ -56,8 +56,8 @@
     "failure_count": 0,
     "first_selected_at": "2026-12-24T06:52:47.561187+00:00",
     "last_switch_at": "2026-12-24T06:52:47.561187+00:00",
-    "last_success_at": "2026-12-24T11:54:29.583084+00:00",
-    "last_checked_at": "2026-12-24T11:54:29.583084+00:00",
+    "last_success_at": "2026-12-24T12:55:48.923343+00:00",
+    "last_checked_at": "2026-12-24T12:55:48.923343+00:00",
     "last_error": null,
     "failover_threshold": 2,
     "previous_ip": "45.142.106.5",
@@ -65,6 +65,20 @@
       "min_bot_score": 80,
       "max_latency_ms": 2500
     },
-    "switch_cooldown_hours": 6
+    "switch_cooldown_hours": 6,
+    "selected_by_country": {
+      "DE": "81.95.4.189",
+      "US": "20.106.211.232",
+      "SG": "164.52.2.100"
+    },
+    "dns_ips": [
+      "81.95.4.189",
+      "20.106.211.232"
+    ],
+    "dns_countries": [
+      "DE",
+      "US"
+    ],
+    "dns_include_sg": false
   }
 }
