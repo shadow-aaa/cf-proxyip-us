@@ -59,9 +59,12 @@ jobs:
           # 再以 CHECK_APIS="$CHECK_APIS_VALUE" 只赋给 build_dataset.py 这一行；
           # 既防 $(...) 注入，测试步骤也不继承 CHECK_APIS。
           CHECK_APIS_VALUE: ${{ secrets.CHECK_APIS != '' && secrets.CHECK_APIS || 'https://check.proxyip.cmliussss.net/check,https://api.check.proxyip.cmliussss.net/check' }}
+          # 候选的 1034 端到端限制需要运营商 edgetunnel Worker 的地址和 UUID，两者只从 Secrets 注入。
+          EDT_HOST_VALUE: ${{ secrets.EDT_HOST }}
+          EDT_UUID_VALUE: ${{ secrets.EDT_UUID }}
         run: |
           # 目标地区 SG+DE：只对生成与本地校验生效；测试按生成产物自行读取目标地区/记录名，其余夹具保持默认 US。
-          PROXYIP_TARGET_COUNTRIES="SG,DE" PROXYIP_PREFERRED_COLOS="SIN,FRA" PROXYIP_RECORD_NAME="sgde.181300.xyz" CHECK_APIS="$CHECK_APIS_VALUE" python3 build_dataset.py
+          EDT_HOST="$EDT_HOST_VALUE" EDT_UUID="$EDT_UUID_VALUE" EDT_TARGET="urlimage.cc" EDT_WORKERS="8" EDT_TIMEOUT="12" PROXYIP_E2E_REQUIRED="1" PROXYIP_TARGET_COUNTRIES="SG,DE" PROXYIP_PREFERRED_COLOS="SIN,FRA" PROXYIP_RECORD_NAME="sgde.181300.xyz" CHECK_APIS="$CHECK_APIS_VALUE" python3 build_dataset.py
           PROXYIP_TARGET_COUNTRIES="SG,DE" PROXYIP_RECORD_NAME="sgde.181300.xyz" python3 scripts/validate_outputs.py
           python3 -m unittest discover -s tests
 

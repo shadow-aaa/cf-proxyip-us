@@ -46,6 +46,13 @@ def make_item(
 
 
 class BuildDatasetLogicTest(unittest.TestCase):
+    def test_plain_ipv4_source_is_registered_without_region_filter(self) -> None:
+        source = next(s for s in build_dataset.SOURCES if s["url"] == "https://ipdb.api.030101.xyz/?type=proxy")
+        self.assertNotIn("countries", source)
+        rows = build_dataset.parse_candidates("1.2.3.4\n5.6.7.8:443\n9.9.9.9:8443\n", source["name"], ports=source.get("ports"))
+        self.assertEqual([r["ip"] for r in rows], ["1.2.3.4", "5.6.7.8"])
+        self.assertTrue(all(r["country_hint"] is None for r in rows))
+
     def test_direct_https_fallback_is_down_ranked(self) -> None:
         cmliu = build_dataset.enrich({
             "ip": "1.1.1.1",
@@ -547,6 +554,18 @@ class RegressionP0Test(unittest.TestCase):
         self.assertEqual(state["failure_count"], 0)
         self.assertEqual(history[0]["from"], "9.9.9.9")
 
+    def test_hard_failed_current_switches_immediately(self) -> None:
+        self._with_docs({
+            "state.json": {"current_ip": "9.9.9.9", "status": "healthy", "failure_count": 0},
+            "current.txt": "9.9.9.9\n",
+            "history.json": [],
+        })
+        other = make_item("10.0.0.1")
+        current, state, history = build_dataset.select_current([other], [], hard_failed={"9.9.9.9"})
+        self.assertEqual(current["ip"], "10.0.0.1")
+        self.assertEqual(state["failure_count"], 0)
+        self.assertEqual(history[0]["reason"], "current_failed_e2e_1034")
+
     def test_candidate_budget_is_not_ip_string_ordered(self) -> None:
         rows = [{"ip": f"{a}.0.0.{b}", "sources": ["s"]} for a in (1, 50, 99, 150, 216) for b in range(1, 21)]
         key = build_dataset.candidate_priority_key({}, day="20261017")
@@ -736,6 +755,51 @@ class ScrubPublishedTest(unittest.TestCase):
             self.assertEqual(manifest["sg_txt"], "docs/sg.txt")
             self.assertEqual(manifest["de_txt"], "docs/de.txt")
             self.assertNotIn("us_txt", manifest)
+
+
+class E2EFilterTest(unittest.TestCase):
+    def test_filter_excludes_non_ok_and_records_verdicts(self) -> None:
+        items = [{"ip": "1.1.1.1"}, {"ip": "2.2.2.2"}, {"ip": "3.3.3.3"}, {"ip": "4.4.4.4"}]
+        fake = {
+            "1.1.1.1": {"verdict": "OK", "sec": 1.234, "colo": "SIN"},
+            "2.2.2.2": {"verdict": "1034", "sec": 0.5, "colo": "FRA"},
+            "3.3.3.3": {"verdict": "timeout", "sec": 12.0, "colo": ""},
+            "4.4.4.4": {"verdict": "ws-fail", "sec": 0.1, "colo": ""},
+        }
+        kept, stats = build_dataset.filter_e2e_verified(
+            items,
+            host="worker.example",
+            uuid_str="00000000-0000-0000-0000-000000000000",
+            target="example.com",
+            workers=2,
+            timeout=1,
+            tester=lambda ip, *args: fake[ip],
+        )
+        self.assertEqual([x["ip"] for x in kept], ["1.1.1.1"])
+        self.assertEqual(kept[0]["e2e"], {"verdict": "OK", "latency_ms": 1234, "colo": "SIN"})
+        self.assertEqual(stats["tested"], 4)
+        self.assertEqual(stats["passed"], 1)
+        self.assertEqual(stats["excluded"], 3)
+        self.assertEqual(stats["verdicts"], {"OK": 1, "1034": 1, "timeout": 1, "ws-fail": 1})
+        self.assertEqual(stats["excluded_ips"], ["2.2.2.2", "3.3.3.3", "4.4.4.4"])
+
+    def test_tester_exception_excludes_candidate(self) -> None:
+        def broken(ip, *args):
+            raise RuntimeError("boom")
+
+        items = [{"ip": "1.1.1.1"}, {"ip": "2.2.2.2"}]
+        kept, stats = build_dataset.filter_e2e_verified(
+            items,
+            host="worker.example",
+            uuid_str="00000000-0000-0000-0000-000000000000",
+            target="example.com",
+            workers=2,
+            timeout=1,
+            tester=broken,
+        )
+        self.assertEqual(kept, [])
+        self.assertEqual(stats["verdicts"], {"err": 2})
+        self.assertEqual(stats["excluded_ips"], ["1.1.1.1", "2.2.2.2"])
 
 
 if __name__ == "__main__":

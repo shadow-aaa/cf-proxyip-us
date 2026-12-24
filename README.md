@@ -75,17 +75,18 @@ GitHub Actions（cron 17 */3 * * * UTC，也可手动触发）
  │
  ├─ build_dataset.py
  │   ├─ ① 收集      文本源 + 域名源 + allowlist + 当前 DNS IP，剔除 Cloudflare 官方段和 denylist
- │   ├─ ② 预算      按优先级取前 PROXYIP_MAX_CANDIDATES（默认 1400）
+ │   ├─ ② 预算      按优先级取前 PROXYIP_MAX_CANDIDATES（默认 2000）
  │   ├─ ③ 验证      cmliu 检测接口（CHECK_APIS 依次故障转移）：出口 IPv4、国家、ASN、colo、bot score
  │   │              接口自身故障的 IP 退避后低并发重测一轮；无有效 IP 且接口故障 ≥90% 时直接退出、不发布
+ │   ├─ ③b 1034 限制 经 edgetunnel Worker 做端到端访问；返回 1034、超时、握手失败等候选直接排除
  │   ├─ ④ 测速排序  本机 TCP+TLS RTT → 7 天稳定性 → 前 30 个下载 10MB 测吞吐 → 叠加本地探测
- │   ├─ ⑤ 过滤      只留目标国家（默认 US），同一 ASN 最多 10 个（主 IP 永远保留）
- │   ├─ ⑥ 选主      主 IP 健康就保留，连续失败才 failover
+ │   ├─ ⑤ 过滤      只留目标国家（本 fork SG/DE），同一 ASN 最多 10 个（主 IP 永远保留）
+ │   ├─ ⑥ 选主      主 IP 健康就保留；被 1034 限制排除时立即 failover，其他连续失败才 failover
  │   └─ ⑦ 输出      docs/*.txt / *.json、ip_history.json
  ├─ validate_outputs.py + unittest
  └─ scripts/auto_update.py
      ├─ wrangler deploy   每次运行都会部署（不管 worker.js 有没有改动）；放在最前，失败时线上数据不动
-     ├─ sync_kv.py        Cloudflare REST API bulk 一次写 13 个 KV key，瞬时错误退避重试
+     ├─ sync_kv.py        Cloudflare REST API bulk 一次写 14 个 KV key，瞬时错误退避重试
      ├─ sync_dns.py       Cloudflare REST API 把 A 记录改成主 IP
      ├─ git commit/push docs/ 数据快照（线上一变就先提交，失败重试 3 次）
      └─ 线上验证 + audit.py
@@ -99,23 +100,24 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 
 | 来源 | 类型 | 说明 |
 |---|---|---|
-| `zip.cm.edu.kg/all.txt` | 文本 | 只取标记 `#US`、端口 443 的行，候选主力 |
+| `zip.cm.edu.kg/all.txt` | 文本 | 只取标记 `#SG`、`#DE`、端口 443 的行，候选主力 |
+| `ipdb.api.030101.xyz/?type=proxy` | 文本 | 纯 IPv4 列表，无地区标记、默认端口 443；全部进入候选，由检测接口判定地区 |
 | `ProxyIP.US.CMLiussss.net` | 域名 A 记录 | 带 US 地区提示 |
 | `ProxyIP.{SG,JP,HK,KR,DE,SE,NL,FI,GB}.CMLiussss.net` | 域名 | 地区不在 `PROXYIP_TARGET_COUNTRIES` 内时**直接跳过**，不占检测预算 |
 | `cdn.xn--b6gac.eu.org`、`cdn-all.xn--b6gac.eu.org` | 域名 | 没有地区信息 |
 | `edgetunnel.anycast.eu.org`、`ts.hpc.tw`、`bestproxy.onecf.eu.org` | 域名 | 保留在配置里，但近期没有 A 记录，`full.json` 的来源统计会记 `no A record` |
-| `allowlist.txt` / `denylist.txt` | 手动 | 临时加入 / 排除，格式 `1.2.3.4`、`1.2.3.4:443`、`1.2.3.4:443#US` |
+| `allowlist.txt` / `denylist.txt` | 手动 | 临时加入 / 排除，格式 `1.2.3.4`、`1.2.3.4:443`、`1.2.3.4:443#SG` |
 | 当前 DNS 主 IP | 自动 | 永远加入候选，保证主 IP 每轮都被检测 |
 
 每个来源的条数、接受数和错误都记录在 `full.json` 的 `summary.sources`。
 
 ## 候选预算
 
-候选总数通常超过 `PROXYIP_MAX_CANDIDATES`（默认 1400），超出部分按以下优先级截断：
+候选总数通常超过 `PROXYIP_MAX_CANDIDATES`（默认 2000），超出部分按以下优先级截断：
 
 1. 当前主 IP
 2. 近 8 次检测内成功过的 IP（来自 `docs/ip_history.json`）
-3. 带目标地区提示的 IP（`#US` 或 `ProxyIP.US.*`）
+3. 带目标地区提示的 IP（`#SG` / `#DE` 或 `ProxyIP.SG.*` / `ProxyIP.DE.*`）
 4. 其余按 `sha256(UTC日期|IP)` 排序：每天换一批，几天内能把整个池子轮一遍
 
 > 2026-10 之前是按 IP 字符串排序后截断，每轮都会固定丢掉 `216.x` 之后约 30% 的地址段。
@@ -128,6 +130,7 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
   - `api.090227.xyz` 已于 2026-11-06 改为 Snippets，同样不可用，已移除。
 - 每个候选调用 `<CHECK_API>?proxyip=<ip>`（并发 24，单次超时 35 秒，每个接口最多试 2 次），读取 `probe_results.ipv4.exit` 里的国家、ASN、colo 和 Cloudflare bot management 字段。
 - **接口故障转移**：网络 / HTTP 错误，或返回 `connect() is not available` 这类接口自身故障时，换下一个接口；候选本身不通（如 connection refused）不换。
+- **1034 端到端限制**：通过 cmliu 检测的候选还要经 edgetunnel Worker 走一次真实 VLESS + WebSocket 访问目标站点（默认 `urlimage.cc`）；返回 `error code: 1034`、超时、握手失败等非正常响应的候选直接排除出候选池和所有输出。当前主 IP 若被排除会立即触发 failover（不等连续失败阈值）；若全部候选都被排除，流程直接中止，线上数据保持不变。
 - **退避重试**：第一轮仍是接口故障的 IP，等 `CHECKER_RETRY_DELAY_S`（30 秒）后用 `CHECKER_RETRY_WORKERS`（6）并发再测一轮。重试轮总时长不超过 `CHECKER_RETRY_BUDGET_S`（300 秒），且必须在脚本启动后 `CHECKER_RETRY_CUTOFF_S`（1200 秒）内结束；每次请求、响应体读取和直连探测都受这个截止时间约束，没测完的 IP 保留第一轮结果。
 - **错误样本**：接口故障按「接口: 错误」分组打印前 5 条。样本只记录每个 IP 最终停下的那个接口，前面接口的错误会被覆盖（含 HTTP 状态码和响应体前 200 字节，重试轮不读响应体），直接在 Actions 日志里定位。
 - **故障保护**：没有任何有效 IP 且 ≥90% 结果是接口故障时，脚本以 `all ProxyIP checkers look broken` 退出，不发布空列表，线上数据保持不变。
@@ -247,6 +250,8 @@ git add docs/probe_local.json && git commit -m "Refresh local probe" && git push
 |---|---|
 | `CLOUDFLARE_API_TOKEN` | KV / DNS REST API + `wrangler deploy`。需要的权限：Workers Scripts 编辑、Workers KV 编辑、Zone DNS 编辑 |
 | `PROXYIP_HMAC_SECRET` | CI 生成 Token 做线上验证 |
+| `EDT_HOST` | 1034 端到端限制使用的 edgetunnel Worker 域名 |
+| `EDT_UUID` | 该 edgetunnel Worker 的 VLESS UUID；仅作为 Secret 注入生成步骤 |
 
 **Worker Secret**
 
@@ -270,11 +275,17 @@ git add docs/probe_local.json && git commit -m "Refresh local probe" && git push
 | `PROXYIP_MAX_WORKERS` | `24` | 候选验证并发数 |
 | `PROXYIP_CHECK_TIMEOUT` | `35` | 单个候选检测超时，单位秒 |
 | `CHECK_APIS` | `https://check.proxyip.cmliussss.net/check,https://api.check.proxyip.cmliussss.net/check` | 检测接口列表，逗号分隔，按顺序故障转移 |
+| `EDT_HOST` | 空（未启用） | edgetunnel Worker 域名；与 `EDT_UUID` 同时设置才启用 1034 端到端限制 |
+| `EDT_UUID` | 空（未启用） | edgetunnel Worker 的 VLESS UUID，必须只通过 Secret 注入 |
+| `EDT_TARGET` | `urlimage.cc` | 1034 检查访问的目标站点 |
+| `EDT_WORKERS` | `8` | 1034 检查并发数 |
+| `EDT_TIMEOUT` | `12` | 单条 1034 检查超时，单位秒 |
+| `PROXYIP_E2E_REQUIRED` | `0` | 置 `1` 时若 `EDT_HOST` / `EDT_UUID` 缺失或 UUID 格式错误则直接中止，拒绝发布未过滤列表（CI 使用） |
 | `CHECKER_RETRY_DELAY_S` | `30` | 第一轮接口故障后，重试前的退避秒数 |
 | `CHECKER_RETRY_WORKERS` | `6` | 重试轮并发数 |
 | `CHECKER_RETRY_BUDGET_S` | `300` | 重试轮总预算，单位秒；实际取它与截止时间剩余秒数的较小值，不足 30 秒则跳过整轮重试 |
 | `CHECKER_RETRY_CUTOFF_S` | `1200` | 重试必须在脚本启动后多少秒内结束，给后续测速和部署留时间 |
-| `PROXYIP_MAX_CANDIDATES` | `1400` | 最多检测多少个候选 |
+| `PROXYIP_MAX_CANDIDATES` | `2000` | 最多检测多少个候选 |
 | `PROXYIP_LIST_DOMAIN` | `https://list.leilaomi.cc.cd` | `scripts/auto_update.py` 读取线上列表的地址 |
 | `PROXYIP_SKIP_GENERATE` | `0` | 置 `1` 时跳过 `build_dataset.py`，直接同步已生成的 `docs/`（CI 用） |
 | `PROXYIP_FAILOVER_THRESHOLD` | `2` | 当前主 IP 连续几次不过线就 failover |

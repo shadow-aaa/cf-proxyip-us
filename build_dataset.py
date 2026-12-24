@@ -18,6 +18,8 @@ from urllib.request import Request, urlopen
 
 SOURCES = [
     {"name": "zip.cm.edu.kg/all.txt", "url": "https://zip.cm.edu.kg/all.txt", "countries": {"SG", "DE"}, "ports": {443}},
+    # Plain IPv4 list without region tags: no country filter here, the checker decides SG/DE later.
+    {"name": "ipdb.api.030101.xyz/proxy", "url": "https://ipdb.api.030101.xyz/?type=proxy", "ports": {443}},
 ]
 
 PROXYIP_DOMAIN_SOURCES = [
@@ -76,8 +78,19 @@ CHECKER_RETRY_CUTOFF_S = float(os.environ.get("CHECKER_RETRY_CUTOFF_S", "1200"))
 SCRIPT_STARTED = time.monotonic()
 MAX_WORKERS = int(os.environ.get("PROXYIP_MAX_WORKERS", "24"))
 TIMEOUT = int(os.environ.get("PROXYIP_CHECK_TIMEOUT", "35"))
-MAX_CANDIDATES = int(os.environ.get("PROXYIP_MAX_CANDIDATES", "1400"))
+MAX_CANDIDATES = int(os.environ.get("PROXYIP_MAX_CANDIDATES", "2000"))
 FAILOVER_THRESHOLD = int(os.environ.get("PROXYIP_FAILOVER_THRESHOLD", "2"))
+# End-to-end 1034 restriction (adapted from the operator's proxyip_test.py):
+# every cmliu-valid candidate must work through the edgetunnel Worker; failures are excluded.
+E2E_HOST = os.environ.get("EDT_HOST", "").strip()
+E2E_UUID = os.environ.get("EDT_UUID", "").strip()
+E2E_TARGET = (os.environ.get("EDT_TARGET", "urlimage.cc").strip() or "urlimage.cc")
+E2E_ED_PARAM = "ed=2560"
+E2E_WORKERS = max(1, int(os.environ.get("EDT_WORKERS", "8")))
+E2E_TIMEOUT = float(os.environ.get("EDT_TIMEOUT", "12"))
+E2E_REQUIRED = os.environ.get("PROXYIP_E2E_REQUIRED", "") == "1"
+E2E_ENABLED = bool(E2E_HOST and E2E_UUID)
+E2E_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 FALLBACK_SOURCES: list[dict] = []
 CURRENT_MIN_BOT_SCORE = int(os.environ.get("PROXYIP_CURRENT_MIN_BOT_SCORE", "80"))
 CURRENT_MAX_LATENCY_MS = int(os.environ.get("PROXYIP_CURRENT_MAX_LATENCY_MS", "2500"))
@@ -834,6 +847,318 @@ def enrich(item: dict, source_meta: dict | None = None, stability: dict | None =
 
 
 
+# ---------------------------------------------------------------- 1034 restriction
+class E2EWebSocket:
+    """Minimal WebSocket-over-TLS client used by the end-to-end 1034 check."""
+
+    def __init__(self, host: str, path: str, timeout: float) -> None:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        raw = socket.create_connection((host, 443), timeout=timeout)
+        self.sock = ctx.wrap_socket(raw, server_hostname=host)
+        self.sock.settimeout(timeout)
+        key = base64.b64encode(os.urandom(16)).decode()
+        req = (
+            "GET %s HTTP/1.1\r\n"
+            "Host: %s\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: %s\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n" % (path, host, key)
+        )
+        self.sock.sendall(req.encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise IOError("ws handshake: connection closed")
+            buf += chunk
+        head, rest = buf.split(b"\r\n\r\n", 1)
+        first = head.split(b"\r\n")[0].decode("latin1", "ignore")
+        if " 101" not in first:
+            raise IOError("ws handshake failed: " + first[:80])
+        self._buf = rest
+
+    def _read(self, n: int):
+        while len(self._buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                return None
+            self._buf += chunk
+        out, self._buf = self._buf[:n], self._buf[n:]
+        return out
+
+    def send(self, payload: bytes, opcode: int = 0x2) -> None:
+        if not payload:
+            return
+        mask = os.urandom(4)
+        ln = len(payload)
+        if ln < 126:
+            head = bytes([0x80 | opcode, 0x80 | ln])
+        elif ln < 65536:
+            head = bytes([0x80 | opcode, 0x80 | 126]) + ln.to_bytes(2, "big")
+        else:
+            head = bytes([0x80 | opcode, 0x80 | 127]) + ln.to_bytes(8, "big")
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.sock.sendall(head + mask + masked)
+
+    def recv(self):
+        while True:
+            head = self._read(2)
+            if head is None:
+                return None
+            opcode = head[0] & 0x0F
+            masked = head[1] & 0x80
+            ln = head[1] & 0x7F
+            if ln == 126:
+                ext = self._read(2)
+                if ext is None:
+                    return None
+                ln = int.from_bytes(ext, "big")
+            elif ln == 127:
+                ext = self._read(8)
+                if ext is None:
+                    return None
+                ln = int.from_bytes(ext, "big")
+            mask = self._read(4) if masked else None
+            if masked and mask is None:
+                return None
+            payload = self._read(ln) if ln else b""
+            if payload is None:
+                return None
+            if mask:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            if opcode == 0x8:
+                return None
+            if opcode == 0x9:
+                self.send(payload, 0xA)
+                continue
+            if opcode in (0x1, 0x2):
+                return payload
+
+    def close(self) -> None:
+        try:
+            self.send(b"", 0x8)
+        except Exception:
+            pass
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+def e2e_vless_header(uuid_str: str, host: str, port: int = 443) -> bytes:
+    hb = bytes.fromhex(uuid_str.replace("-", ""))
+    host_b = host.encode()
+    return (b"\x00" + hb + b"\x00" + b"\x01"
+            + port.to_bytes(2, "big")
+            + b"\x02" + bytes([len(host_b)]) + host_b)
+
+
+class E2ETunnel:
+    """TLS-in-TLS over the WebSocket pipe, fed through MemoryBIO."""
+
+    def __init__(self, ws: E2EWebSocket, server_hostname: str) -> None:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        self.ws = ws
+        self.inc = ssl.MemoryBIO()
+        self.out = ssl.MemoryBIO()
+        self.obj = ctx.wrap_bio(self.inc, self.out, server_hostname=server_hostname)
+        self._need_hdr = True
+        self._pend = b""
+
+    def _flush(self) -> None:
+        data = self.out.read()
+        while data:
+            self.ws.send(data)
+            data = self.out.read()
+
+    def _feed(self) -> bool:
+        data = self.ws.recv()
+        if data is None:
+            return False
+        if self._need_hdr:
+            self._pend += data
+            if len(self._pend) < 2:
+                return True
+            alen = self._pend[1]
+            if len(self._pend) < 2 + alen:
+                return True
+            data = self._pend[2 + alen:]
+            self._pend = b""
+            self._need_hdr = False
+        if data:
+            self.inc.write(data)
+        return True
+
+    def handshake(self) -> None:
+        while True:
+            try:
+                self.obj.do_handshake()
+                break
+            except ssl.SSLWantReadError:
+                self._flush()
+                if not self._feed():
+                    raise IOError("tunnel closed during tls handshake")
+        self._flush()
+
+    def send(self, data: bytes) -> None:
+        view = memoryview(data)
+        while view:
+            try:
+                n = self.obj.write(view)
+                view = view[n:]
+            except ssl.SSLWantWriteError:
+                self._flush()
+            except ssl.SSLWantReadError:
+                self._flush()
+                if not self._feed():
+                    raise IOError("tunnel closed while writing")
+        self._flush()
+
+    def recv(self, n: int = 65536) -> bytes:
+        while True:
+            try:
+                return self.obj.read(n)
+            except ssl.SSLWantReadError:
+                self._flush()
+                if not self._feed():
+                    return b""
+            except ssl.SSLZeroReturnError:
+                return b""
+
+
+def _e2e_result(ip: str, verdict: str, sec: float, colo: str = "", note: str = "") -> dict:
+    return {"ip": ip, "verdict": verdict, "sec": sec, "colo": colo, "note": note}
+
+
+def e2e_test_one(proxyip: str, worker_host: str, target: str, timeout: float, uuid_str: str | None = None) -> dict:
+    """Return OK only when the target responds without Cloudflare error 1034."""
+    uuid_str = E2E_UUID if uuid_str is None else uuid_str
+    t0 = time.monotonic()
+    ws = None
+    try:
+        ws = E2EWebSocket(worker_host, "/?proxyip=%s&%s" % (proxyip, E2E_ED_PARAM), timeout)
+        ws.send(e2e_vless_header(uuid_str, target, 443))
+        tunnel = E2ETunnel(ws, target)
+        tunnel.handshake()
+        req = ("GET / HTTP/1.1\r\nHost: %s\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+               "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n"
+               "Accept: */*\r\nConnection: close\r\n\r\n" % target)
+        tunnel.send(req.encode())
+        resp = b""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and len(resp) < 16384:
+            data = tunnel.recv()
+            if not data:
+                break
+            resp += data
+            if b"\r\n\r\n" in resp and len(resp) > 300:
+                break
+        if not resp:
+            return _e2e_result(proxyip, "no-reply", time.monotonic() - t0)
+        text = resp[:8192].decode("latin1", "ignore")
+        match = re.search(r"CF-RAY:\s*[0-9a-fA-F]+-([A-Z]{3})", text)
+        colo = match.group(1) if match else ""
+        status_match = re.match(r"HTTP/1\.[01]\s+(\d{3})", text)
+        status = status_match.group(1) if status_match else "?"
+        if "error code: 1034" in text:
+            return _e2e_result(proxyip, "1034", time.monotonic() - t0, colo, "HTTP " + status)
+        return _e2e_result(proxyip, "OK", time.monotonic() - t0, colo, "HTTP " + status)
+    except socket.timeout:
+        return _e2e_result(proxyip, "timeout", time.monotonic() - t0)
+    except (OSError, IOError) as exc:
+        msg = str(exc)
+        verdict = "ws-fail" if "handshake failed" in msg else "conn-err"
+        return _e2e_result(proxyip, verdict, time.monotonic() - t0, note=msg[:60])
+    except Exception as exc:  # noqa: BLE001 - one candidate must never abort the batch
+        return _e2e_result(proxyip, "err", time.monotonic() - t0, note=str(exc)[:60])
+    finally:
+        if ws is not None:
+            ws.close()
+
+
+def run_e2e_checks(ips: list[str], host: str, uuid_str: str, target: str, timeout: float, workers: int,
+                    tester=None, progress_every: int = 25) -> dict[str, dict]:
+    tester = tester or e2e_test_one
+    unique = list(dict.fromkeys(ips))
+    results: dict[str, dict] = {}
+    if not unique:
+        return results
+    passed = 0
+    done = 0
+    total = len(unique)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        futures = {pool.submit(tester, ip, host, target, timeout, uuid_str): ip for ip in unique}
+        for future in concurrent.futures.as_completed(futures):
+            ip = futures[future]
+            try:
+                raw = future.result()
+            except Exception as exc:
+                raw = _e2e_result(ip, "err", 0.0, note=str(exc)[:60])
+            if not isinstance(raw, dict):
+                raw = _e2e_result(ip, "err", 0.0, note="invalid tester result")
+            verdict = str(raw.get("verdict") or "err")
+            try:
+                sec = float(raw.get("sec") or 0.0)
+            except (TypeError, ValueError):
+                sec = 0.0
+            results[ip] = {
+                "ip": ip,
+                "verdict": verdict,
+                "sec": sec,
+                "colo": raw.get("colo") or "",
+                "note": str(raw.get("note") or "")[:120],
+            }
+            done += 1
+            if verdict == "OK":
+                passed += 1
+            if progress_every and (done % progress_every == 0 or done == total):
+                print(f"e2e 1034 check {done}/{total} passed={passed}", flush=True)
+    return results
+
+
+def filter_e2e_verified(items: list[dict], *, host: str | None = None, uuid_str: str | None = None,
+                        target: str | None = None, workers: int | None = None, timeout: float | None = None,
+                        tester=None) -> tuple[list[dict], dict]:
+    """Exclude every candidate that does not return a non-1034 response through the edgetunnel Worker."""
+    host = E2E_HOST if host is None else host
+    uuid_str = E2E_UUID if uuid_str is None else uuid_str
+    target = E2E_TARGET if target is None else target
+    workers = E2E_WORKERS if workers is None else workers
+    timeout = E2E_TIMEOUT if timeout is None else timeout
+    results = run_e2e_checks([x["ip"] for x in items], host, uuid_str, target, timeout, workers, tester=tester)
+    verdicts: dict[str, int] = {}
+    kept: list[dict] = []
+    excluded_ips: list[str] = []
+    for item in items:
+        result = results.get(item["ip"]) or {"verdict": "missing", "sec": 0.0, "colo": ""}
+        verdict = str(result.get("verdict") or "err")
+        verdicts[verdict] = verdicts.get(verdict, 0) + 1
+        if verdict == "OK":
+            try:
+                latency_ms = int(round(float(result.get("sec") or 0.0) * 1000))
+            except (TypeError, ValueError):
+                latency_ms = 0
+            item["e2e"] = {"verdict": "OK", "latency_ms": latency_ms, "colo": result.get("colo") or None}
+            kept.append(item)
+        else:
+            excluded_ips.append(item["ip"])
+    stats = {
+        "enabled": True,
+        "target": target,
+        "tested": len(items),
+        "passed": len(kept),
+        "excluded": len(items) - len(kept),
+        "verdicts": verdicts,
+        "excluded_ips": excluded_ips,
+    }
+    return kept, stats
+
+
 def is_target_region(item: dict) -> bool:
     risk = item.get("risk") or {}
     country = (risk.get("country") or "").upper()
@@ -1123,8 +1448,9 @@ def last_known_current_risk(ip: str) -> dict:
     return {}
 
 
-def select_current(valid: list[dict], all_results: list[dict]) -> tuple[dict, dict, list[dict]]:
+def select_current(valid: list[dict], all_results: list[dict], hard_failed: set[str] | None = None) -> tuple[dict, dict, list[dict]]:
     previous_state = read_json(STATE_PATH, {})
+    hard_failed = hard_failed or set()
     history = read_json(HISTORY_PATH, [])
     previous_ip = previous_state.get("current_ip") or read_current_ip()
     valid_by_ip = {x["ip"]: x for x in valid}
@@ -1198,6 +1524,10 @@ def select_current(valid: list[dict], all_results: list[dict]) -> tuple[dict, di
         return better, state, history
 
     failure_count = int(previous_state.get("failure_count") or 0) + (1 if previous_ip else 0)
+    forced_e2e_fail = bool(previous_ip and previous_ip in hard_failed)
+    if forced_e2e_fail:
+        # A 1034 failure is a hard exclusion, not a transient verification glitch.
+        failure_count = max(failure_count, FAILOVER_THRESHOLD)
     if previous_ip and failure_count < FAILOVER_THRESHOLD:
         checked = checked_by_ip.get(previous_ip, {})
         last_risk = last_known_current_risk(previous_ip)
@@ -1242,7 +1572,7 @@ def select_current(valid: list[dict], all_results: list[dict]) -> tuple[dict, di
             "switched_at": now,
             "from": previous_ip,
             "to": new_ip,
-            "reason": "current_failed_threshold" if previous_ip else "initial_selection",
+            "reason": ("current_failed_e2e_1034" if forced_e2e_fail else "current_failed_threshold") if previous_ip else "initial_selection",
             "failure_count": failure_count,
             "new_score": best_item.get("stable_score"),
             "new_risk": best_item.get("risk"),
@@ -1265,6 +1595,7 @@ def slim_item(item: dict) -> dict:
         "throughput_source": item.get("throughput_source"),
         "local_rtt_p50_ms": item.get("local_rtt_p50_ms"),
         "stability": item.get("stability"),
+        "e2e": item.get("e2e"),
         "portRemote": item.get("portRemote", 443),
         "colo": risk.get("colo") or item.get("colo"),
         "sources": item.get("sources", []),
@@ -1732,6 +2063,10 @@ def main() -> None:
     if PROBE_ONLY:
         probe_only_main()
         return
+    if E2E_REQUIRED and not E2E_ENABLED:
+        raise SystemExit("PROXYIP_E2E_REQUIRED=1 but EDT_HOST/EDT_UUID is missing; refusing to publish without the 1034 restriction")
+    if E2E_ENABLED and not E2E_UUID_RE.fullmatch(E2E_UUID):
+        raise SystemExit("EDT_UUID is not a valid UUID; refusing to run the 1034 restriction")
 
     candidates, source_stats = collect_candidates()
     print(f"ProxyIP candidates: {len(candidates)}")
@@ -1759,6 +2094,35 @@ def main() -> None:
             f"all ProxyIP checkers look broken ({checker_errors}/{len(results)} checker errors via {len(CHECK_APIS)} checker APIs); "
             "refusing to publish an empty list, live data left unchanged"
         )
+
+    e2e_stats = {
+        "enabled": E2E_ENABLED,
+        "target": E2E_TARGET,
+        "tested": 0,
+        "passed": 0,
+        "excluded": 0,
+        "verdicts": {},
+        "excluded_ips": [],
+    }
+    if E2E_ENABLED and verified:
+        print(
+            f"e2e 1034 check: {len(verified)} cmliu-valid candidates through edgetunnel Worker "
+            f"(workers={E2E_WORKERS}, timeout={E2E_TIMEOUT}s, target={E2E_TARGET})",
+            flush=True,
+        )
+        verified, e2e_stats = filter_e2e_verified(verified)
+        print(
+            f"e2e 1034 result: passed={e2e_stats['passed']}/{e2e_stats['tested']} "
+            f"excluded={e2e_stats['excluded']} verdicts={e2e_stats['verdicts']}",
+            flush=True,
+        )
+        if not verified:
+            raise SystemExit(
+                f"e2e 1034 filter excluded all {e2e_stats['tested']} candidates (verdicts={e2e_stats['verdicts']}); "
+                "refusing to publish an empty list, live data left unchanged"
+            )
+    e2e_excluded = set(e2e_stats.get("excluded_ips") or [])
+    public_e2e_stats = {k: v for k, v in e2e_stats.items() if k != "excluded_ips"}
 
     pre_region_valid_count = len(verified)
     if verified:
@@ -1807,12 +2171,12 @@ def main() -> None:
     valid = [x for x in verified if is_target_region(x)]
     valid.sort(key=rank_key)
     valid = limit_asn_spread(valid, keep={previous_ip} if previous_ip else None)
-    current, state, switch_history = select_current(valid, results)
+    current, state, switch_history = select_current(valid, results, hard_failed=e2e_excluded)
     out = {
         "summary": {
             "source_count": len(source_stats),
             "sources": source_stats,
-            "candidate_filter": "third-party ProxyIP only; Cloudflare official IP ranges excluded; IPv4 only; text/domain sources, manual allowlist and denylist supported; target exit region enforced",
+            "candidate_filter": "third-party ProxyIP only; Cloudflare official IP ranges excluded; IPv4 only; text/domain sources, manual allowlist and denylist supported; target exit region enforced; cmliu-valid candidates must pass the end-to-end 1034 check through the edgetunnel Worker or they are excluded",
             "target_countries": sorted(TARGET_COUNTRIES),
             "preferred_colos": PREFERRED_COLOS,
             "selection_policy": "single stable current IP; keep while healthy and still in target region; fail over only after consecutive validation failures",
@@ -1857,6 +2221,7 @@ def main() -> None:
                 "penalty_ms": STABILITY_PENALTY_MS,
                 "ips_loaded": len(ip_history),
             },
+            "e2e_1034_filter": public_e2e_stats,
             "total_candidates": len(candidates),
             "cmliu_ipv4_valid_before_region_filter": pre_region_valid_count,
             "cmliu_ipv4_valid": len(valid),
