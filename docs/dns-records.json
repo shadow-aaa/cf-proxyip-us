@@ -10,7 +10,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 1502.1293859955726,
+      "penalty": 1469.9244935543277,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 201011,
@@ -18,11 +18,11 @@
       "exit_ip": "81.95.4.187",
       "country": "DE",
       "city": "Nuremberg",
-      "candidate_colo": "MSP",
+      "candidate_colo": "ORD",
       "exit_colo": "FRA",
       "colo": "FRA"
     },
-    "latency_ms": 248,
+    "latency_ms": 235,
     "port": 443,
     "selection_reason": "kept_current_ip_still_healthy"
   },
@@ -37,7 +37,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 334.4256675913382,
+      "penalty": 243.4407561572385,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 396982,
@@ -45,39 +45,12 @@
       "exit_ip": "35.239.174.101",
       "country": "US",
       "city": "Council Bluffs",
-      "candidate_colo": "MSP",
+      "candidate_colo": "ORD",
       "exit_colo": "ORD",
       "colo": "ORD"
     },
-    "latency_ms": 77,
+    "latency_ms": 59,
     "port": 443,
     "selection_reason": "best_us_representative"
-  },
-  {
-    "type": "A",
-    "name": "sgde",
-    "content": "164.52.2.99",
-    "proxied": false,
-    "ttl": 300,
-    "country": "SG",
-    "risk": {
-      "cf_bot_score": 99,
-      "corporate_proxy": false,
-      "verified_bot": false,
-      "penalty": 20421.31,
-      "grade": "low",
-      "verification_method": "cmliu",
-      "asn": 63199,
-      "as_organization": "UCUL-SG",
-      "exit_ip": "164.52.1.182",
-      "country": "SG",
-      "city": "Singapore",
-      "candidate_colo": "MSP",
-      "exit_colo": "SIN",
-      "colo": "SIN"
-    },
-    "latency_ms": 417,
-    "port": 443,
-    "selection_reason": "best_sg_representative"
   }
 ]
