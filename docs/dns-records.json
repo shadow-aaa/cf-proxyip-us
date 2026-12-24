@@ -2,27 +2,27 @@
   {
     "type": "A",
     "name": "sgde",
-    "content": "45.142.106.5",
+    "content": "81.95.4.189",
     "proxied": false,
     "ttl": 300,
     "risk": {
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 1693.19688191112,
+      "penalty": 1761.95387513141,
       "grade": "low",
       "verification_method": "cmliu",
-      "asn": 58087,
-      "as_organization": "Datalix",
-      "exit_ip": "45.142.106.5",
+      "asn": 201011,
+      "as_organization": "F3 Netze e.V.",
+      "exit_ip": "81.95.4.187",
       "country": "DE",
-      "city": "Frankfurt am Main",
-      "candidate_colo": "MSP",
+      "city": "Nuremberg",
+      "candidate_colo": "PDX",
       "exit_colo": "FRA",
       "colo": "FRA"
     },
-    "latency_ms": 237,
+    "latency_ms": 337,
     "port": 443,
-    "selection_reason": "kept_current_ip_still_healthy"
+    "selection_reason": "failover_to_best_candidate"
   }
 ]

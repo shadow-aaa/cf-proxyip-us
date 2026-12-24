@@ -1,5 +1,29 @@
 [
   {
+    "switched_at": "2026-12-24T06:52:47.561187+00:00",
+    "from": "45.142.106.5",
+    "to": "81.95.4.189",
+    "reason": "current_failed_e2e_1034",
+    "failure_count": 2,
+    "new_score": 998238,
+    "new_risk": {
+      "cf_bot_score": 99,
+      "corporate_proxy": false,
+      "verified_bot": false,
+      "penalty": 1761.95387513141,
+      "grade": "low",
+      "verification_method": "cmliu",
+      "asn": 201011,
+      "as_organization": "F3 Netze e.V.",
+      "exit_ip": "81.95.4.187",
+      "country": "DE",
+      "city": "Nuremberg",
+      "candidate_colo": "PDX",
+      "exit_colo": "FRA",
+      "colo": "FRA"
+    }
+  },
+  {
     "switched_at": "2026-12-24T05:51:16.387014+00:00",
     "from": "51.81.209.10",
     "to": "45.142.106.5",
