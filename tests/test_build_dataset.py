@@ -857,7 +857,7 @@ class E2EFilterTest(unittest.TestCase):
         self.assertEqual(stats["verdicts"], {"OK": 1, "1034": 1, "timeout": 1, "ws-fail": 1})
         self.assertEqual(stats["excluded_ips"], ["2.2.2.2", "3.3.3.3", "4.4.4.4"])
 
-    def test_filter_only_tests_us_and_keeps_other_regions_untouched(self) -> None:
+    def test_filter_checks_all_target_regions(self) -> None:
         items = [
             {"ip": "1.1.1.1", "risk": {"country": "US"}},
             {"ip": "2.2.2.2", "risk": {"country": "DE"}},
@@ -866,6 +866,8 @@ class E2EFilterTest(unittest.TestCase):
         ]
         fake = {
             "1.1.1.1": {"verdict": "OK", "sec": 0.5, "colo": "IAD"},
+            "2.2.2.2": {"verdict": "1034", "sec": 0.5, "colo": "FRA"},
+            "3.3.3.3": {"verdict": "OK", "sec": 0.7, "colo": "SIN"},
             "4.4.4.4": {"verdict": "1034", "sec": 0.5, "colo": "IAD"},
         }
         kept, stats = build_dataset.filter_e2e_verified(
@@ -876,18 +878,17 @@ class E2EFilterTest(unittest.TestCase):
             workers=2,
             timeout=1,
             tester=lambda ip, *args: fake[ip],
-            countries={"US"},
+            countries={"US", "DE", "SG"},
         )
-        self.assertEqual([x["ip"] for x in kept], ["1.1.1.1", "2.2.2.2", "3.3.3.3"])
+        self.assertEqual([x["ip"] for x in kept], ["1.1.1.1", "3.3.3.3"])
         self.assertEqual(kept[0]["e2e"], {"verdict": "OK", "latency_ms": 500, "colo": "IAD"})
-        self.assertNotIn("e2e", kept[1])
-        self.assertNotIn("e2e", kept[2])
-        self.assertEqual(stats["countries"], ["US"])
-        self.assertEqual(stats["tested"], 2)
-        self.assertEqual(stats["passed"], 1)
-        self.assertEqual(stats["excluded"], 1)
-        self.assertEqual(stats["verdicts"], {"OK": 1, "1034": 1})
-        self.assertEqual(stats["excluded_ips"], ["4.4.4.4"])
+        self.assertEqual(kept[1]["e2e"], {"verdict": "OK", "latency_ms": 700, "colo": "SIN"})
+        self.assertEqual(stats["countries"], ["DE", "SG", "US"])
+        self.assertEqual(stats["tested"], 4)
+        self.assertEqual(stats["passed"], 2)
+        self.assertEqual(stats["excluded"], 2)
+        self.assertEqual(stats["verdicts"], {"OK": 2, "1034": 2})
+        self.assertEqual(stats["excluded_ips"], ["2.2.2.2", "4.4.4.4"])
 
     def test_tester_exception_excludes_candidate(self) -> None:
         def broken(ip, *args):

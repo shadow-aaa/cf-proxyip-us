@@ -78,10 +78,10 @@ GitHub Actions（cron `*/30 * * * *` UTC，也可手动触发；SG 的 DNS 开�
  │   ├─ ② 预算      按优先级取前 PROXYIP_MAX_CANDIDATES（默认 2000）
  │   ├─ ③ 验证      cmliu 检测接口（CHECK_APIS 依次故障转移）：出口 IPv4、国家、ASN、colo、bot score
  │   │              接口自身故障的 IP 退避后低并发重测一轮；无有效 IP 且接口故障 ≥90% 时直接退出、不发布
- │   ├─ ③b 1034 限制 仅 US 候选经 edgetunnel Worker 做端到端访问；返回 1034、超时、握手失败等直接排除（SG/DE 不测）
+ │   ├─ ③b 1034 限制 所有目标地区候选（SG/DE/US）经 edgetunnel Worker 做端到端访问；返回 1034、超时、握手失败等直接排除
  │   ├─ ④ 测速排序  本机 TCP+TLS RTT → 7 天稳定性 → 前 30 个下载 10MB 测吞吐 → 本机探测叠加（默认停用）
  │   ├─ ⑤ 过滤      只留目标国家（本 fork SG/DE/US），同一 ASN 最多 10 个（主 IP 永远保留）
- │   ├─ ⑥ 选主      主 IP 只在 DE/US 中选且健康就保留；US 主 IP 被 1034 限制排除时立即 failover，其他连续失败才 failover
+ │   ├─ ⑥ 选主      主 IP 只在 DE/US 中选且健康就保留；主 IP 被 1034 限制排除时立即 failover，其他连续失败才 failover
  │   └─ ⑦ 输出      docs/*.txt / *.json、ip_history.json
  ├─ validate_outputs.py + unittest
  └─ scripts/auto_update.py
@@ -132,7 +132,7 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
   - `api.090227.xyz` 已于 2026-11-06 改为 Snippets，同样不可用，已移除。
 - 每个候选调用 `<CHECK_API>?proxyip=<ip>`（并发 24，单次超时 35 秒，每个接口最多试 2 次），读取 `probe_results.ipv4.exit` 里的国家、ASN、colo 和 Cloudflare bot management 字段。
 - **接口故障转移**：网络 / HTTP 错误，或返回 `connect() is not available` 这类接口自身故障时，换下一个接口；候选本身不通（如 connection refused）不换。
-- **1034 端到端限制（仅 US）**：通过 cmliu 检测的 **US 候选**还要经 edgetunnel Worker 走一次真实 VLESS + WebSocket 访问目标站点（默认 `urlimage.cc`）；返回 `error code: 1034`、超时、握手失败等非正常响应的候选直接排除出候选池和所有输出。**SG/DE 候选不测试这项限制**，不会因为 1034 被排除。US 主 IP 若被排除会立即触发 failover（不等连续失败阈值）；若 US 候选全部被排除，流程直接中止，线上数据保持不变。
+- **1034 端到端限制（所有目标地区）**：通过 cmliu 检测的 **目标地区候选（SG/DE/US）**都要经 edgetunnel Worker 走一次真实 VLESS + WebSocket 访问目标站点（默认 `urlimage.cc`）；返回 `error code: 1034`、超时、握手失败等非正常响应的候选直接排除出候选池和所有输出。主 IP 被排除会立即触发 failover（不等连续失败阈值）；若所有被测目标候选都被排除，流程直接中止，线上数据保持不变。
 - **退避重试**：第一轮仍是接口故障的 IP，等 `CHECKER_RETRY_DELAY_S`（30 秒）后用 `CHECKER_RETRY_WORKERS`（6）并发再测一轮。重试轮总时长不超过 `CHECKER_RETRY_BUDGET_S`（300 秒），且必须在脚本启动后 `CHECKER_RETRY_CUTOFF_S`（1200 秒）内结束；每次请求、响应体读取和直连探测都受这个截止时间约束，没测完的 IP 保留第一轮结果。
 - **错误样本**：接口故障按「接口: 错误」分组打印前 5 条。样本只记录每个 IP 最终停下的那个接口，前面接口的错误会被覆盖（含 HTTP 状态码和响应体前 200 字节，重试轮不读响应体），直接在 Actions 日志里定位。
 - **故障保护**：没有任何有效 IP 且 ≥90% 结果是接口故障时，脚本以 `all ProxyIP checkers look broken` 退出，不发布空列表，线上数据保持不变。
@@ -264,7 +264,7 @@ export PROXYIP_LOCAL_PROBE_ENABLED=1
 |---|---|
 | `CLOUDFLARE_API_TOKEN` | KV / DNS REST API + `wrangler deploy`。需要的权限：Workers Scripts 编辑、Workers KV 编辑、Zone DNS 编辑 |
 | `PROXYIP_HMAC_SECRET` | CI 生成 Token 做线上验证 |
-| `EDT_HOST` | 1034 端到端限制使用的 edgetunnel Worker 域名（仅 US 候选） |
+| `EDT_HOST` | 1034 端到端限制使用的 edgetunnel Worker 域名（所有目标地区候选） |
 | `EDT_UUID` | 该 edgetunnel Worker 的 VLESS UUID；仅作为 Secret 注入生成步骤 |
 
 **Worker Secret**
@@ -290,12 +290,12 @@ export PROXYIP_LOCAL_PROBE_ENABLED=1
 | `PROXYIP_MAX_WORKERS` | `24` | 候选验证并发数 |
 | `PROXYIP_CHECK_TIMEOUT` | `35` | 单个候选检测超时，单位秒 |
 | `CHECK_APIS` | `https://check.proxyip.cmliussss.net/check,https://api.check.proxyip.cmliussss.net/check` | 检测接口列表，逗号分隔，按顺序故障转移 |
-| `EDT_HOST` | 空（未启用） | edgetunnel Worker 域名；与 `EDT_UUID` 同时设置才启用 US 候选的 1034 端到端限制 |
+| `EDT_HOST` | 空（未启用） | edgetunnel Worker 域名；与 `EDT_UUID` 同时设置才启用目标地区候选的 1034 端到端限制 |
 | `EDT_UUID` | 空（未启用） | edgetunnel Worker 的 VLESS UUID，必须只通过 Secret 注入 |
-| `EDT_TARGET` | `urlimage.cc` | US 候选 1034 检查访问的目标站点 |
-| `EDT_WORKERS` | `8` | US 候选 1034 检查并发数 |
+| `EDT_TARGET` | `urlimage.cc` | 目标地区候选 1034 检查访问的目标站点 |
+| `EDT_WORKERS` | `8` | 目标地区候选 1034 检查并发数 |
 | `EDT_TIMEOUT` | `12` | 单条 1034 检查超时，单位秒 |
-| `PROXYIP_E2E_REQUIRED` | `0` | 置 `1` 时若 `EDT_HOST` / `EDT_UUID` 缺失或 UUID 格式错误则直接中止，拒绝发布未经过 US 1034 过滤的列表（CI 使用） |
+| `PROXYIP_E2E_REQUIRED` | `0` | 置 `1` 时若 `EDT_HOST` / `EDT_UUID` 缺失或 UUID 格式错误则直接中止，拒绝发布未经过目标地区 1034 过滤的列表（CI 使用） |
 | `CHECKER_RETRY_DELAY_S` | `30` | 第一轮接口故障后，重试前的退避秒数 |
 | `CHECKER_RETRY_WORKERS` | `6` | 重试轮并发数 |
 | `CHECKER_RETRY_BUDGET_S` | `300` | 重试轮总预算，单位秒；实际取它与截止时间剩余秒数的较小值，不足 30 秒则跳过整轮重试 |
