@@ -10,7 +10,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 1174.4474975575095,
+      "penalty": 1194.9975815120029,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 201011,
@@ -22,7 +22,7 @@
       "exit_colo": "FRA",
       "colo": "FRA"
     },
-    "latency_ms": 200,
+    "latency_ms": 198,
     "port": 443,
     "selection_reason": "kept_current_ip_still_healthy"
   },
@@ -37,7 +37,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 160.0761138501968,
+      "penalty": 106.13267516218855,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 8075,
@@ -49,7 +49,7 @@
       "exit_colo": "IAD",
       "colo": "IAD"
     },
-    "latency_ms": 24,
+    "latency_ms": 17,
     "port": 443,
     "selection_reason": "best_us_representative"
   },
@@ -64,7 +64,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 20439.375,
+      "penalty": 20426.19,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 132203,
@@ -76,7 +76,7 @@
       "exit_colo": "SIN",
       "colo": "SIN"
     },
-    "latency_ms": 456,
+    "latency_ms": 449,
     "port": 443,
     "selection_reason": "best_sg_representative"
   }
