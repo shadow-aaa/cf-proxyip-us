@@ -160,9 +160,13 @@ THROUGHPUT_MIN_MBPS = float(os.environ.get("PROXYIP_THROUGHPUT_MIN_MBPS", "1.0")
 THROUGHPUT_MAX_AGE_HOURS = float(os.environ.get("PROXYIP_THROUGHPUT_MAX_AGE_HOURS", "72"))
 THROUGHPUT_CI_WEIGHT = float(os.environ.get("PROXYIP_THROUGHPUT_CI_WEIGHT", "0.4"))
 
-# Stage 4: local probe overlay. No VPS, so the operator's own machine publishes
-# docs/probe_local.json and CI merges it as weighted data.
+# Stage 4: local probe overlay. Disabled by default: the direct probe measures
+# client -> ProxyIP, while edgetunnel traffic actually goes client -> Worker ->
+# ProxyIP -> target, so the local data does not represent the production path.
+# PROXYIP_PROBE_ONLY=1 remains available for diagnostics; opt in to the overlay
+# explicitly with PROXYIP_LOCAL_PROBE_ENABLED=1 until it is redesigned.
 PROBE_ONLY = os.environ.get("PROXYIP_PROBE_ONLY", "") == "1"
+LOCAL_PROBE_ENABLED = os.environ.get("PROXYIP_LOCAL_PROBE_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 LOCAL_PROBE_PATH = DOCS / "probe_local.json"
 LOCAL_PROBE_WEIGHT = float(os.environ.get("PROXYIP_LOCAL_PROBE_WEIGHT", "0.6"))
 LOCAL_PROBE_MAX_AGE_HOURS = float(os.environ.get("PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS", "168"))
@@ -1274,6 +1278,13 @@ def probe_sample_deficit(item: dict) -> int:
     return max(0, PROBE_MIN_SAMPLES - samples)
 
 
+def load_local_probe_overlay(now_ts: datetime | None = None) -> dict | None:
+    """Only read the local probe file when the overlay is explicitly enabled."""
+    if not LOCAL_PROBE_ENABLED:
+        return None
+    return load_local_probe(now_ts)
+
+
 def load_local_probe(now_ts: datetime | None = None) -> dict | None:
     """读取本机 PROXYIP_PROBE_ONLY 产出，超过保质期直接忽略。"""
     if not LOCAL_PROBE_PATH.exists():
@@ -2077,12 +2088,17 @@ def probe_only_main() -> None:
             "rtt_weight": LOCAL_PROBE_WEIGHT,
             "throughput_weight": LOCAL_THROUGHPUT_WEIGHT,
             "max_age_hours": LOCAL_PROBE_MAX_AGE_HOURS,
+            "overlay_enabled": LOCAL_PROBE_ENABLED,
         },
     }
     DOCS.mkdir(exist_ok=True)
     LOCAL_PROBE_PATH.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"wrote {LOCAL_PROBE_PATH}", flush=True)
-    print("commit docs/probe_local.json so CI can merge it as weighted data", flush=True)
+    print(
+        "local probe is diagnostic only while the overlay is disabled; "
+        "set PROXYIP_LOCAL_PROBE_ENABLED=1 to merge it in CI",
+        flush=True,
+    )
 
 
 def run_checks(ips: list[str], workers: int, label: str = "checked", deadline: float | None = None) -> list[dict]:
@@ -2245,7 +2261,7 @@ def main() -> None:
                 print(f"probed {probed}/{len(verified)}")
 
     previous_ip = read_json(STATE_PATH, {}).get("current_ip") or read_current_ip()
-    local_probe = load_local_probe()
+    local_probe = load_local_probe_overlay()
     merged_local = merge_local_probe(verified, local_probe) if local_probe else 0
     if local_probe:
         print(
@@ -2296,7 +2312,7 @@ def main() -> None:
             "dns_include_sg": DNS_INCLUDE_SG,
             "preferred_colos": PREFERRED_COLOS,
             "selection_policy": "primary is one stable IP from DE/US that is always published to DNS; DE and US each get one DNS A record; SG is always selected/stored but only written to DNS when PROXYIP_DNS_INCLUDE_SG is enabled",
-            "ranking": "four stages (local RTT/jitter, rolling stability, throughput, local probe overlay): quality gate first (bot score >= min, target region, no corporateProxy/verifiedBot, third-party verification, local handshake latency <= max, jitter <= max, enough probe samples, 7d success rate), then effective latency = blended local P50 + jitter weight + stability penalty + transfer time of a fixed payload; bot score only breaks ties inside the gate",
+            "ranking": "four stages (local RTT/jitter, rolling stability, throughput, optional local probe overlay disabled by default): quality gate first (bot score >= min, target region, no corporateProxy/verifiedBot, third-party verification, local handshake latency <= max, jitter <= max, enough probe samples, 7d success rate), then effective latency = blended local P50 + jitter weight + stability penalty + transfer time of a fixed payload; bot score only breaks ties inside the gate",
             "latency_metric": "local TCP+TLS handshake P50 in ms; third-party checker round trip kept as api_latency_ms; measured download throughput folded in as transfer time",
             "probe": {
                 "samples": PROBE_SAMPLES,
@@ -2320,6 +2336,7 @@ def main() -> None:
                 "policy": "cheap RTT screens candidates down to top N, then a real download through the ProxyIP supplies the transfer-time term; a fast handshake with a slow pipe loses",
             },
             "local_probe": {
+                "enabled": LOCAL_PROBE_ENABLED,
                 "present": bool(local_probe),
                 "age_hours": local_probe.get("_age_hours") if local_probe else None,
                 "merged_rtt": merged_local,

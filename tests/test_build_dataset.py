@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("build_dataset", ROOT / "build_dataset.py")
@@ -389,6 +390,15 @@ class LocalProbeTest(unittest.TestCase):
 
         self.assertIsNotNone(loaded)
         self.assertEqual(loaded["_age_hours"], 0)
+
+    def test_overlay_is_disabled_unless_explicitly_enabled(self) -> None:
+        now = datetime.now(UTC)
+        self._write({"probed_at": now.isoformat(), "rtt": {"10.0.0.1": {"rtt_ok": True}}, "throughput": {}})
+
+        with mock.patch.object(build_dataset, "LOCAL_PROBE_ENABLED", False):
+            self.assertIsNone(build_dataset.load_local_probe_overlay(now))
+        with mock.patch.object(build_dataset, "LOCAL_PROBE_ENABLED", True):
+            self.assertIsNotNone(build_dataset.load_local_probe_overlay(now))
 
     def test_stale_file_is_ignored(self) -> None:
         now = datetime.now(UTC)

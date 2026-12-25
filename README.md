@@ -79,7 +79,7 @@ GitHub Actions（cron `*/30 * * * *` UTC，也可手动触发；SG 的 DNS 开�
  │   ├─ ③ 验证      cmliu 检测接口（CHECK_APIS 依次故障转移）：出口 IPv4、国家、ASN、colo、bot score
  │   │              接口自身故障的 IP 退避后低并发重测一轮；无有效 IP 且接口故障 ≥90% 时直接退出、不发布
  │   ├─ ③b 1034 限制 仅 US 候选经 edgetunnel Worker 做端到端访问；返回 1034、超时、握手失败等直接排除（SG/DE 不测）
- │   ├─ ④ 测速排序  本机 TCP+TLS RTT → 7 天稳定性 → 前 30 个下载 10MB 测吞吐 → 叠加本地探测
+ │   ├─ ④ 测速排序  本机 TCP+TLS RTT → 7 天稳定性 → 前 30 个下载 10MB 测吞吐 → 本机探测叠加（默认停用）
  │   ├─ ⑤ 过滤      只留目标国家（本 fork SG/DE/US），同一 ASN 最多 10 个（主 IP 永远保留）
  │   ├─ ⑥ 选主      主 IP 只在 DE/US 中选且健康就保留；US 主 IP 被 1034 限制排除时立即 failover，其他连续失败才 failover
  │   └─ ⑦ 输出      docs/*.txt / *.json、ip_history.json
@@ -148,7 +148,7 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 | 1 | 本地 RTT 与抖动 | 全部通过验证的候选 | 低，只握手不传数据 |
 | 2 | 7 天成功率与历史平均延迟 | 已被巡检过的 IP | 免费，读 `docs/ip_history.json` |
 | 3 | 真实下载吞吐 | 阶段 1 筛出的 Top N + 当前主 IP | 高，每个 IP 下载 10MB |
-| 4 | 本机探测数据 | 可选 | 由本机承担 |
+| 4 | 本机探测数据 | 可选，默认停用 | 由本机承担 |
 
 ### 阶段 1：本地 RTT 与抖动
 
@@ -190,22 +190,27 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
          + PROXYIP_THROUGHPUT_WEIGHT × 传 PROXYIP_THROUGHPUT_BYTES 的耗时
 ```
 
-### 阶段 4：本地探测叠加
+### 阶段 4：本机探测叠加（默认停用）
 
-GitHub Actions 是单点数据，「最快」只对美西有效。`PROXYIP_PROBE_ONLY=1` 让你在自己实际使用的机器上跑一次探测，产出 `docs/probe_local.json`，CI 读到后按权重并进排序：
+**默认不参与排序**。`PROXYIP_PROBE_ONLY=1` 的本机探测是 `本机 → ProxyIP` 直连，而 edgetunnel 实际流量是 `客户端 → Worker → ProxyIP → 目标`：透传 ProxyIP 的是 Worker，不是你的本机。本机直连测到的延迟/吞吐主要反映你的宽带到 ProxyIP 的路径，不能代表 Worker 入口 colo 到 ProxyIP 的生产路径，所以暂不叠加到排序。
+
+`docs/probe_local.json` 仍可由 `PROXYIP_PROBE_ONLY=1` 生成，作为本机直连诊断数据；默认不读取、不合并，`full.json` 的 `summary.local_probe.enabled` 为 `false`。旧逻辑仅在显式设置 `PROXYIP_LOCAL_PROBE_ENABLED=1` 时启用（不推荐，等改成经 Worker 的端到端探测后再重新评估）：
 
 - RTT 按 `PROXYIP_LOCAL_PROBE_WEIGHT` 加权合并；抖动取两边更差的那个。
 - 本地探测补不上 CI 侧的握手时，用本地结果顶上，采样缺口按两边较大值算。
-- 吞吐按 `PROXYIP_THROUGHPUT_CI_WEIGHT`（CI）与 `PROXYIP_LOCAL_THROUGHPUT_WEIGHT`（本地）加权，本地默认更高，因为它才是你真实使用的网络。
+- 吞吐按 `PROXYIP_THROUGHPUT_CI_WEIGHT`（CI）与 `PROXYIP_LOCAL_THROUGHPUT_WEIGHT`（本地）加权。
 - 文件超过 `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` 就整份丢弃，过期数据不会污染排序。
 
 ```bash
+# 仅生成诊断文件，不参与默认排序
 export PROXYIP_PROBE_ONLY=1
 python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state / history / ip_history
-git add docs/probe_local.json && git commit -m "Refresh local probe" && git push
+
+# 临时恢复旧的本机叠加（不推荐）
+export PROXYIP_LOCAL_PROBE_ENABLED=1
 ```
 
-不提交 `docs/probe_local.json` 的话，CI 读不到，等于只有美西单点数据。该文件由本地运行负责提交，CI 的 `git add` 列表里没有它，不会被覆盖。
+`docs/probe_local.json` 默认不会被 CI 采用；CI 的 `git add` 列表里没有它，不会被覆盖。
 
 ## 主 IP 与 failover
 
@@ -326,10 +331,11 @@ git add docs/probe_local.json && git commit -m "Refresh local probe" && git push
 | `PROXYIP_THROUGHPUT_MIN_MBPS` | `1.0` | 当前主 IP 的最低吞吐门槛，单位 MB/s |
 | `PROXYIP_THROUGHPUT_MAX_AGE_HOURS` | `72` | 历史吞吐多久后不再兜底 |
 | `PROXYIP_THROUGHPUT_CI_WEIGHT` | `0.4` | 吞吐合并时 CI 实测的权重 |
-| `PROXYIP_PROBE_ONLY` | `0` | 置 `1` 只在本机探测，产出 `docs/probe_local.json` |
-| `PROXYIP_LOCAL_PROBE_WEIGHT` | `0.6` | RTT 合并时本机数据的权重 |
-| `PROXYIP_LOCAL_THROUGHPUT_WEIGHT` | `0.6` | 吞吐合并时本机数据的权重 |
-| `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` | `168` | `docs/probe_local.json` 超过多少小时就不再采信 |
+| `PROXYIP_PROBE_ONLY` | `0` | 置 `1` 只在本机探测，产出诊断用的 `docs/probe_local.json` |
+| `PROXYIP_LOCAL_PROBE_ENABLED` | `0` | 置 `1` 才启用旧的本机探测叠加；默认停用 |
+| `PROXYIP_LOCAL_PROBE_WEIGHT` | `0.6` | 启用本机叠加时 RTT 合并权重 |
+| `PROXYIP_LOCAL_THROUGHPUT_WEIGHT` | `0.6` | 启用本机叠加时吞吐合并权重 |
+| `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` | `168` | 启用本机叠加时，`docs/probe_local.json` 超过多少小时就不再采信 |
 
 ## 本地运行
 
@@ -343,9 +349,8 @@ python3 -m unittest discover -s tests
 node --check worker.js
 npm ci --ignore-scripts && npx --no-install wrangler deploy --dry-run   # 按锁定版本打包 Worker，不上传
 
-# 阶段 4：本机探测（约 6 分钟），只写 docs/probe_local.json
+# 阶段 4 诊断探测（默认不参与排序），只写 docs/probe_local.json
 PROXYIP_PROBE_ONLY=1 python3 build_dataset.py
-git add docs/probe_local.json && git commit -m "Refresh local probe" && git push
 
 # 完整流程：会改线上 KV / DNS / Worker，没有明确需要不要跑
 export CLOUDFLARE_ACCOUNT_ID="<Cloudflare Account ID>"
@@ -355,14 +360,14 @@ export PROXYIP_HMAC_SECRET="<HMAC Secret>"
 npm ci --ignore-scripts && python3 scripts/auto_update.py
 ```
 
-`docs/probe_local.json` 超过 168 小时就不会再被采用，这时排序只反映 GitHub 美国 runner 的网络。要让阶段 4 生效，需要至少每周在自己的网络上跑一次。
+阶段 4 本机叠加默认停用，`docs/probe_local.json` 当前只作诊断用途，不会影响排序；等探测改成经 Worker 的端到端路径后再重新启用。
 
 ## 已知限制
 
 - **检测单点**：虽然配置了两个接口，目前实际只有 `check.proxyip.cmliussss.net` 能用。上游正在拆分页面与 API，这个域名也可能改成 Snippets；那时需要换接口，或在自己的 Cloudflare 账号部署 CF-Workers-CheckProxyIP 当专用检测接口，再通过 `CHECK_APIS` 指过去。
 - **上游证书校验**：上游 2026-10-29 起校验 TLS 叶证书主机名，反代证书的候选会被判失败，有效数比 10 月少了一些。
 - **IPv6 出口被丢弃**：`ipv6_only` 代理通常也能当 ProxyIP 用，但目前不收。
-- **测速视角**：RTT 和吞吐是从 GitHub 美国 runner 测的；不跑阶段 4，排序就和你本地的体验无关。
+- **测速视角**：RTT 和吞吐是从 GitHub 美国 runner 直连 ProxyIP 测的；本机阶段 4 也是 `本机 → ProxyIP` 直连，同样绕过了 Worker→ProxyIP 这一跳。两者都不完全等同 edgetunnel 的实际路径；阶段 4 因此默认停用，待改成经 Worker 的端到端探测。
 - **主 IP 不择优**：见上文 failover。
 - **调度延迟**：见上文自动化。
 - **每轮都部署**：`wrangler deploy` 无条件执行。
@@ -447,7 +452,7 @@ A request to the Cloudflare API (/accounts) failed. Invalid access token [code: 
 | `tests/` | 排序、历史、failover、候选预算、ASN、Worker 认证、检测接口故障转移与重试预算的单元测试 |
 | `allowlist.txt` / `denylist.txt` | 手动候选（可选） |
 | `docs/` | 每轮的数据快照，由脚本生成，**不要手改** |
-| `docs/probe_local.json` | 本机探测结果，只由本地提交，CI 不覆盖 |
+| `docs/probe_local.json` | 本机直连探测诊断结果；默认不参与排序，CI 不覆盖 |
 | `docs/operations.md` | 运维说明 |
 | `docs/archive/` | 2026-06 审计与计划，只作历史参考 |
 | `AGENTS.md` | 维护约定和线上操作禁令 |
