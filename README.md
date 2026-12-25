@@ -201,15 +201,52 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 - 阶段 4 **吞吐默认关闭**（`PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N=0`）：实测默认目标 `speed.cloudflare.com` 经 Worker/ProxyIP 不可达，会超时；RTT 端到端探测已验证可用。需要吞吐时自行设置可达的 `PROXYIP_E2E_DOWNLOAD_TARGET` 并开启 `PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N`，将按 `PROXYIP_THROUGHPUT_CI_WEIGHT` 与 `PROXYIP_LOCAL_THROUGHPUT_WEIGHT` 加权。
 - 文件超过 `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` 就整份丢弃；没有 `method=worker_e2e` 的旧直连文件、目标不一致或 IPv6 开关不一致的文件都会被忽略。
 - 本地 E2E 需要 `EDT_HOST` 和有效的 `EDT_UUID`（只通过环境变量或本地密钥配置，不要写进仓库）。`PROXYIP_LOCAL_PROBE_ENABLED` 默认开启，置 `0` 可暂时关闭叠加。
-- 本地产出文件要提交到仓库后 CI 才能使用：CI 的 `git add` 白名单没有它，不会覆盖，但需要本地 `git add docs/probe_local.json && git commit && git push`。
+- 本地产出文件要提交到仓库后 CI 才能使用：CI 的 `git add` 白名单没有它，不会覆盖。
+- 已提供 Windows 自动脚本 `scripts/local_stage4.ps1`：自动拉取 main、探测、检查输出，并在成功后提交并推送 `docs/probe_local.json`；`-NoPush` 只生成本地文件。
+- 脚本支持 `-Socks5 <host:port>`（或 `PROXYIP_LOCAL_SOCKS5`）经 Clash 的混合端口/SOCKS5 出站；不传则直连 Worker。目标、IPv6 开关默认跟随当前 `docs/full.json`，`-Ipv6` / `-Ipv4` 可覆盖。
+
+```powershell
+# 在仓库根目录执行；缺少的 EDT_HOST / EDT_UUID 会提示输入
+powershell -ExecutionPolicy Bypass -File .\scripts\local_stage4.ps1
+# 经 Clash: mixed-port 7890 时
+powershell -ExecutionPolicy Bypass -File .\scripts\local_stage4.ps1 -Socks5 127.0.0.1:7890
+# 只生成文件，不提交也不推送
+powershell -ExecutionPolicy Bypass -File .\scripts\local_stage4.ps1 -NoPush
+```
 
 ```bash
-# 阶段 4：经 Worker 的本地端到端探测（需要 EDT_HOST / EDT_UUID 已在本机环境变量中）
+# 手工等价命令（不经过自动脚本时）
 export PROXYIP_PROBE_ONLY=1
 export EDT_HOST="<edgetunnel Worker 域名>"
 export EDT_UUID="<edgetunnel UUID>"
 python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state / history / ip_history
 ```
+
+### Clash 怎么设置
+
+阶段 4 脚本只主动连接一个地址：**edgetunnel Worker 的域名**（`EDT_HOST`）；目标站点是 Worker 内部经 ProxyIP 访问的，不需要给目标站点配 Clash 规则。
+
+- **方式 A：Clash TUN 模式（最简单）**  
+  开启 Clash/Mihomo 的 TUN 模式（Windows 还要开 Service Mode）。脚本不需要加 `-Socks5`，原始 socket 会被 TUN 接管。规则里让 `DOMAIN-SUFFIX,workers.dev` 和 `DOMAIN,<EDT_HOST>` 走 `DIRECT`（能直连 Worker）或你的代理组（不能直连时）。
+- **方式 B：Clash 混合端口/SOCKS5（推荐给只开系统代理的情况）**  
+  在 Clash 配置启用 `mixed-port: 7890`（支持 SOCKS5，无认证），规则里让 Worker 域名走 `DIRECT` 或代理组，然后运行：
+
+  ```yaml
+  mixed-port: 7890
+  mode: rule
+  rules:
+    - DOMAIN-SUFFIX,workers.dev,DIRECT   # 不能直连就改成你的代理组
+    - DOMAIN,<EDT_HOST>,DIRECT           # 不能直连就改成你的代理组
+    - MATCH,DIRECT
+  ```
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\local_stage4.ps1 -Socks5 127.0.0.1:7890
+  ```
+
+- 只开 Clash 的**系统代理**而不开 TUN 不行：`build_dataset.py` 用原始 TCP/TLS socket，不读取 Windows 系统代理或 `HTTPS_PROXY`；必须走 TUN 或上面的 `-Socks5`。
+- 脚本走 Clash 时，实际测到的是 `本机 → Clash 出口 → Worker → ProxyIP → 目标`，和没有 Clash 的直连结果会有差异；想测纯直连就关掉 TUN/不传 `-Socks5`。
+- 这里说的是**阶段 4 脚本的连接路径**，不是把 `sgde.181300.xyz` 当 Clash 节点：`sgde.181300.xyz` 是 Worker 的 ProxyIP 域名，Clash 的 edgetunnel VLESS/WS 节点应指向 Worker 的 `EDT_HOST`，两者不要混用。
 
 ## 主 IP 与 failover
 
@@ -332,6 +369,7 @@ python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state 
 | `PROXYIP_THROUGHPUT_CI_WEIGHT` | `0.4` | 吞吐合并时 CI 实测的权重 |
 | `PROXYIP_IPV6_ENABLED` | `false`（关闭） | 落地地址族开关。关闭：要求 `supports_ipv4=true`；打开：要求 `supports_ipv6=true`（IPv6 落地），并使用 IPv6 出口作为风险/地区来源。入口地址仍来自现有 IPv4 源 |
 | `PROXYIP_PROBE_ONLY` | `0` | 置 `1` 只在本机跑经 edgetunnel Worker 的端到端阶段 4 探测，产出 `docs/probe_local.json`；需要 `EDT_HOST`/`EDT_UUID` |
+| `PROXYIP_LOCAL_SOCKS5` | 空（直连） | 阶段 4 可选 SOCKS5 出站，如 `127.0.0.1:7890`（Clash mixed-port）；只在本地 E2E 连接 Worker 时使用 |
 | `PROXYIP_LOCAL_PROBE_ENABLED` | `true`（开启） | 阶段 4 叠加开关；置 `0` 关闭。只接受 `method=worker_e2e` 且目标/IPv6 开关匹配的新鲜文件 |
 | `PROXYIP_LOCAL_PROBE_WEIGHT` | `0.6` | 阶段 4 RTT 合并权重 |
 | `PROXYIP_LOCAL_THROUGHPUT_WEIGHT` | `0.6` | 阶段 4 吞吐合并权重 |
@@ -355,11 +393,8 @@ python3 -m unittest discover -s tests
 node --check worker.js
 npm ci --ignore-scripts && npx --no-install wrangler deploy --dry-run   # 按锁定版本打包 Worker，不上传
 
-# 阶段 4 经 Worker 的本地端到端探测；需要 EDT_HOST / EDT_UUID，只写 docs/probe_local.json
-export EDT_HOST="<edgetunnel Worker 域名>"
-export EDT_UUID="<edgetunnel UUID>"
-PROXYIP_PROBE_ONLY=1 python3 build_dataset.py
-git add docs/probe_local.json && git commit -m "Refresh local E2E probe" && git push
+# 阶段 4 经 Worker 的本地端到端探测；Windows 推荐用自动脚本（见「阶段 4」）
+powershell -ExecutionPolicy Bypass -File .\scripts\local_stage4.ps1 -Socks5 127.0.0.1:7890
 
 # 完整流程：会改线上 KV / DNS / Worker，没有明确需要不要跑
 export CLOUDFLARE_ACCOUNT_ID="<Cloudflare Account ID>"

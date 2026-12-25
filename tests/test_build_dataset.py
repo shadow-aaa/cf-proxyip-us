@@ -520,6 +520,19 @@ class Ipv6LandingTest(unittest.TestCase):
         direct.assert_not_called()
 
 
+class Socks5ProxyTest(unittest.TestCase):
+    def test_parse_socks5_proxy_accepts_host_port_and_scheme(self) -> None:
+        self.assertEqual(build_dataset.parse_socks5_proxy("127.0.0.1:7890"), ("127.0.0.1", 7890))
+        self.assertEqual(build_dataset.parse_socks5_proxy("socks5://127.0.0.1:7891/"), ("127.0.0.1", 7891))
+        self.assertEqual(build_dataset.parse_socks5_proxy("[::1]:7890"), ("::1", 7890))
+        self.assertIsNone(build_dataset.parse_socks5_proxy(""))
+
+    def test_parse_socks5_proxy_rejects_bad_values(self) -> None:
+        for value in ("127.0.0.1", "127.0.0.1:0", "127.0.0.1:70000", "127.0.0.1:abc"):
+            with self.assertRaises(ValueError):
+                build_dataset.parse_socks5_proxy(value)
+
+
 class E2ELocalProbeTest(unittest.TestCase):
     def test_candidate_uses_median_and_jitter_of_ok_samples(self) -> None:
         samples = iter([

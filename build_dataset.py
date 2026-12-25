@@ -99,6 +99,9 @@ E2E_WORKERS = max(1, int(os.environ.get("EDT_WORKERS", "8")))
 E2E_TIMEOUT = float(os.environ.get("EDT_TIMEOUT", "12"))
 E2E_REQUIRED = os.environ.get("PROXYIP_E2E_REQUIRED", "") == "1"
 E2E_ENABLED = bool(E2E_HOST and E2E_UUID)
+# Optional local SOCKS5 hop for stage 4 only (for example Clash mixed-port at
+# 127.0.0.1:7890). CI leaves this empty and connects directly to the Worker.
+LOCAL_SOCKS5_PROXY = os.environ.get("PROXYIP_LOCAL_SOCKS5", "").strip()
 E2E_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 FALLBACK_SOURCES: list[dict] = []
 CURRENT_MIN_BOT_SCORE = int(os.environ.get("PROXYIP_CURRENT_MIN_BOT_SCORE", "80"))
@@ -898,6 +901,79 @@ def enrich(item: dict, source_meta: dict | None = None, stability: dict | None =
 
 
 # ---------------------------------------------------------------- 1034 restriction
+def parse_socks5_proxy(value: str) -> tuple[str, int] | None:
+    """Parse an optional local SOCKS5 endpoint such as 127.0.0.1:7890."""
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    if "://" in raw:
+        raw = raw.split("://", 1)[1]
+    raw = raw.rstrip("/")
+    if ":" not in raw:
+        raise ValueError("SOCKS5 proxy must be host:port")
+    host, _, port_s = raw.rpartition(":")
+    host = host.strip().strip("[]")
+    try:
+        port = int(port_s)
+    except ValueError as exc:
+        raise ValueError("SOCKS5 proxy port is invalid") from exc
+    if not host or not 0 < port < 65536:
+        raise ValueError("SOCKS5 proxy must be host:port")
+    return host, port
+
+
+def _recv_exact(sock: socket.socket, size: int) -> bytes:
+    buf = b""
+    while len(buf) < size:
+        chunk = sock.recv(size - len(buf))
+        if not chunk:
+            raise OSError("SOCKS5 proxy closed connection")
+        buf += chunk
+    return buf
+
+
+def socks5_connect(proxy_host: str, proxy_port: int, target_host: str, target_port: int,
+                   timeout: float) -> socket.socket:
+    """Open a no-auth SOCKS5 CONNECT tunnel; the proxy resolves domain targets."""
+    sock = socket.create_connection((proxy_host, proxy_port), timeout=timeout)
+    try:
+        sock.settimeout(timeout)
+        sock.sendall(b"\x05\x01\x00")
+        if _recv_exact(sock, 2) != b"\x05\x00":
+            raise OSError("SOCKS5 proxy rejected no-auth auth method")
+        try:
+            target_ip = ipaddress.ip_address(target_host)
+        except ValueError:
+            target_ip = None
+        if target_ip is None:
+            host_b = target_host.encode("idna")
+            if not host_b or len(host_b) > 255:
+                raise OSError("SOCKS5 target hostname is invalid")
+            address = b"\x03" + bytes([len(host_b)]) + host_b
+        elif target_ip.version == 4:
+            address = b"\x01" + target_ip.packed
+        else:
+            address = b"\x04" + target_ip.packed
+        sock.sendall(b"\x05\x01\x00" + address + int(target_port).to_bytes(2, "big"))
+        reply = _recv_exact(sock, 4)
+        if reply[0] != 5 or reply[1] != 0:
+            raise OSError(f"SOCKS5 CONNECT failed with code {reply[1]}")
+        atyp = reply[3]
+        if atyp == 1:
+            _recv_exact(sock, 4 + 2)
+        elif atyp == 3:
+            ln = _recv_exact(sock, 1)[0]
+            _recv_exact(sock, ln + 2)
+        elif atyp == 4:
+            _recv_exact(sock, 16 + 2)
+        else:
+            raise OSError("SOCKS5 proxy returned an unknown address type")
+        return sock
+    except Exception:
+        sock.close()
+        raise
+
+
 class E2EWebSocket:
     """Minimal WebSocket-over-TLS client used by the end-to-end 1034 check."""
 
@@ -905,7 +981,11 @@ class E2EWebSocket:
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
-        raw = socket.create_connection((host, 443), timeout=timeout)
+        proxy = parse_socks5_proxy(LOCAL_SOCKS5_PROXY)
+        if proxy:
+            raw = socks5_connect(proxy[0], proxy[1], host, 443, timeout)
+        else:
+            raw = socket.create_connection((host, 443), timeout=timeout)
         self.sock = ctx.wrap_socket(raw, server_hostname=host)
         self.sock.settimeout(timeout)
         key = base64.b64encode(os.urandom(16)).decode()
