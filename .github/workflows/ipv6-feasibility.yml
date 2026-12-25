@@ -53,3 +53,25 @@ jobs:
           PROXYIP_IPV6_ENABLED: "0"
           PYTHONIOENCODING: utf-8
         run: python3 -m unittest discover -s tests
+
+      - name: Stage 4 Worker E2E local probe (smoke)
+        env:
+          EDT_HOST: ${{ secrets.EDT_HOST }}
+          EDT_UUID: ${{ secrets.EDT_UUID }}
+          EDT_TARGET: urlimage.cc
+          EDT_WORKERS: "8"
+          EDT_TIMEOUT: "12"
+          PROXYIP_IPV6_ENABLED: "1"
+          PROXYIP_TARGET_COUNTRIES: "SG,DE,US"
+          PROXYIP_PREFERRED_COLOS: "SIN,FRA,IAD"
+          PROXYIP_RECORD_NAME: "sgde.181300.xyz"
+          PROXYIP_DNS_INCLUDE_SG: "true"
+          PROXYIP_PROBE_ONLY: "1"
+          PROXYIP_LOCAL_E2E_SAMPLES: "1"
+          PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N: "2"
+          PROXYIP_LOCAL_E2E_THROUGHPUT_BYTES: "524288"
+          PROXYIP_LOCAL_E2E_THROUGHPUT_TIMEOUT: "8"
+          PYTHONIOENCODING: utf-8
+        run: |
+          python3 build_dataset.py
+          python3 scripts/validate_outputs.py

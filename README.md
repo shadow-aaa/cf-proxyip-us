@@ -376,6 +376,7 @@ npm ci --ignore-scripts && python3 scripts/auto_update.py
 - **检测单点**：虽然配置了两个接口，目前实际只有 `check.proxyip.cmliussss.net` 能用。上游正在拆分页面与 API，这个域名也可能改成 Snippets；那时需要换接口，或在自己的 Cloudflare 账号部署 CF-Workers-CheckProxyIP 当专用检测接口，再通过 `CHECK_APIS` 指过去。
 - **上游证书校验**：上游 2026-10-29 起校验 TLS 叶证书主机名，反代证书的候选会被判失败，有效数比 10 月少了一些。
 - **IPv6 开关**：`PROXYIP_IPV6_ENABLED=1` 才筛选 IPv6 落地（`supports_ipv6=true`）；关闭时仍按 IPv4 落地筛选。当前候选入口仍来自 IPv4 源，IPv6 入口地址族不在开关范围内。
+- **稳定性历史不分落地族**：`docs/ip_history.json` 按 IP 记录成功率，不区分 IPv4/IPv6 落地；切换 `PROXYIP_IPV6_ENABLED` 后，同一 IP 的旧历史会继续参考，切换后的头几轮稳定性分数可能带有另一族的偏差。
 - **测速视角**：阶段 1/3 的 RTT 和吞吐是从 GitHub 美国 runner 直连 ProxyIP 测的；阶段 4 经 Worker 的 E2E 叠加测的是本机真实入口路径，但依赖本机 `EDT_HOST`/`EDT_UUID`，且文件需要提交后 CI 才能看到。两者不完全等价，阶段 4 是权重叠加而不是硬门槛。
 - **主 IP 不择优**：见上文 failover。
 - **调度延迟**：见上文自动化。
