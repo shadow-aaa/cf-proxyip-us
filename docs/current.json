@@ -1,25 +1,29 @@
 {
   "current": {
     "ip": "81.95.4.189",
-    "latency_ms": 312,
-    "rtt_p50_ms": 312,
-    "rtt_jitter_ms": 33,
+    "latency_ms": 337,
+    "rtt_p50_ms": 337,
+    "rtt_jitter_ms": 4,
     "rtt_samples": 3,
     "rtt_ok": true,
-    "api_latency_ms": 826,
-    "throughput_mbps": 6.885,
-    "eff_throughput_mbps": 6.885,
+    "api_latency_ms": 885,
+    "throughput_mbps": 5.734,
+    "eff_throughput_mbps": 5.734,
     "throughput_source": "measured",
     "local_rtt_p50_ms": null,
     "stability": {
-      "check_count": 24,
+      "check_count": 25,
       "success_rate_7d": 1.0,
       "effective_success_rate": 1.0,
-      "avg_latency_ms_recent": 260.88,
+      "avg_latency_ms_recent": 263.12,
       "gate_ok": true,
       "cold_start": false
     },
-    "e2e": null,
+    "e2e": {
+      "verdict": "OK",
+      "latency_ms": 1896,
+      "colo": "FRA"
+    },
     "portRemote": 443,
     "colo": "FRA",
     "sources": [
@@ -29,7 +33,7 @@
     "source_domains": [],
     "source_type": null,
     "source_count": 2,
-    "stable_score": 998125,
+    "stable_score": 997863,
     "verification_method": "cmliu",
     "selection_reason": "kept_current_ip_still_healthy",
     "risk": {
@@ -41,9 +45,9 @@
       "as_organization": "F3 Netze e.V.",
       "country": "DE",
       "city": "Nuremberg",
-      "candidate_colo": "SJC",
+      "candidate_colo": "PDX",
       "exit_colo": "FRA",
-      "penalty": 1875.4262018881627
+      "penalty": 2136.7589884897106
     }
   },
   "state": {
@@ -52,8 +56,8 @@
     "failure_count": 0,
     "first_selected_at": "2026-12-24T06:52:47.561187+00:00",
     "last_switch_at": "2026-12-24T06:52:47.561187+00:00",
-    "last_success_at": "2026-12-25T06:02:12.393523+00:00",
-    "last_checked_at": "2026-12-25T06:02:12.393523+00:00",
+    "last_success_at": "2026-12-25T06:22:42.657162+00:00",
+    "last_checked_at": "2026-12-25T06:22:42.657162+00:00",
     "last_error": null,
     "failover_threshold": 2,
     "previous_ip": "45.142.106.5",
@@ -64,17 +68,19 @@
     "switch_cooldown_hours": 6,
     "selected_by_country": {
       "DE": "81.95.4.189",
-      "US": "23.95.88.103",
-      "SG": "43.170.38.62"
+      "US": "107.174.242.250",
+      "SG": "143.42.66.91"
     },
     "dns_ips": [
       "81.95.4.189",
-      "23.95.88.103"
+      "107.174.242.250",
+      "143.42.66.91"
     ],
     "dns_countries": [
       "DE",
-      "US"
+      "US",
+      "SG"
     ],
-    "dns_include_sg": false
+    "dns_include_sg": true
   }
 }
