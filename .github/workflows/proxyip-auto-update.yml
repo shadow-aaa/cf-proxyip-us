@@ -33,7 +33,7 @@ jobs:
       PROXYIP_TARGET_COUNTRIES: "SG,DE,US"
       PROXYIP_PREFERRED_COLOS: "SIN,FRA,IAD"
       PROXYIP_RECORD_NAME: "sgde.181300.xyz"
-      PROXYIP_DNS_INCLUDE_SG: ${{ github.event.inputs.include_sg || vars.PROXYIP_DNS_INCLUDE_SG || 'false' }}
+      PROXYIP_DNS_INCLUDE_SG: ${{ github.event.inputs.include_sg || vars.PROXYIP_DNS_INCLUDE_SG || 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4 # zizmor: ignore[artipacked] 该任务需要推送提交
