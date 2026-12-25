@@ -10,6 +10,10 @@ on:
         description: "本次手动运行是否把 SG 写入 DNS（true/false）；留空使用仓库变量 PROXYIP_DNS_INCLUDE_SG"
         required: false
         default: "false"
+      ipv6:
+        description: "本次手动运行是否按 IPv6 落地筛选（true/false）；留空使用仓库变量 PROXYIP_IPV6_ENABLED"
+        required: false
+        default: ""
 
 concurrency:
   group: proxyip-auto-update
@@ -34,6 +38,8 @@ jobs:
       PROXYIP_PREFERRED_COLOS: "SIN,FRA,IAD"
       PROXYIP_RECORD_NAME: "sgde.181300.xyz"
       PROXYIP_DNS_INCLUDE_SG: ${{ github.event.inputs.include_sg || vars.PROXYIP_DNS_INCLUDE_SG || 'false' }}
+      # IPv6 落地开关：默认关闭，保持 IPv4 落地筛选不变；手动输入优先，其次仓库变量。
+      PROXYIP_IPV6_ENABLED: ${{ github.event.inputs.ipv6 || vars.PROXYIP_IPV6_ENABLED || 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4 # zizmor: ignore[artipacked] 该任务需要推送提交

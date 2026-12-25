@@ -71,6 +71,13 @@ def main() -> None:
     require(summary.get("current_ip") == current, "full.json summary current_ip does not match current.txt")
     require(summary.get("cmliu_ipv4_valid") == len(all_ips), "full.json valid count does not match all.txt")
     require(len(valid_ips) == len(all_ips), "full.json valid_ips length does not match all.txt")
+    ipv6_enabled = bool(summary.get("ipv6_enabled"))
+    landing_key = "supports_ipv6" if ipv6_enabled else "supports_ipv4"
+    bad_landing = [
+        item.get("ip") for item in valid_ips
+        if item.get(landing_key) is not True
+    ]
+    require(not bad_landing, f"valid_ips does not match landing family {landing_key}: {bad_landing[:5]}")
     require([item.get("ip") for item in valid_ips] == all_ips, "full.json valid_ips order does not match all.txt")
     expected_by_country = {
         country: [
@@ -110,6 +117,9 @@ def main() -> None:
         require(isinstance(payload.get("rtt"), dict), "probe_local.json is missing rtt map")
         require(isinstance(payload.get("throughput"), dict), "probe_local.json is missing throughput map")
         require(len(payload["rtt"]) > 0, "probe_local.json rtt map is empty")
+        if payload.get("method") == "worker_e2e":
+            require(bool(payload.get("target")), "worker_e2e probe_local.json is missing target")
+            require(isinstance(payload.get("ipv6_enabled"), bool), "worker_e2e probe_local.json is missing ipv6_enabled")
 
     require(state.get("current_ip") == current, "state.json current_ip does not match current.txt")
     require(current_json.get("current", {}).get("ip") == current, "current.json current IP does not match current.txt")

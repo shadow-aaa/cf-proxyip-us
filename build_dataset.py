@@ -105,6 +105,9 @@ CURRENT_MIN_BOT_SCORE = int(os.environ.get("PROXYIP_CURRENT_MIN_BOT_SCORE", "80"
 CURRENT_MAX_LATENCY_MS = int(os.environ.get("PROXYIP_CURRENT_MAX_LATENCY_MS", "2500"))
 SWITCH_COOLDOWN_HOURS = int(os.environ.get("PROXYIP_SWITCH_COOLDOWN_HOURS", "6"))
 TARGET_COUNTRIES = {x.strip().upper() for x in os.environ.get("PROXYIP_TARGET_COUNTRIES", "US").split(",") if x.strip()}
+# IPv6 落地开关：关闭时按 IPv4 落地筛选（原有行为）；打开时要求 cmliu 的
+# supports_ipv6=true，即候选能走 IPv6 落地。候选入口地址族不参与该开关。
+IPV6_ENABLED = os.environ.get("PROXYIP_IPV6_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 # 1034 端到端限制覆盖所有目标地区候选（工作流为 SG/DE/US）；目标列表为空时测试全部地区。
 E2E_COUNTRIES = set(TARGET_COUNTRIES) if TARGET_COUNTRIES else None
 PREFERRED_COLOS = [x.strip().upper() for x in os.environ.get("PROXYIP_PREFERRED_COLOS", "IAD").split(",") if x.strip()]
@@ -161,17 +164,22 @@ THROUGHPUT_MIN_MBPS = float(os.environ.get("PROXYIP_THROUGHPUT_MIN_MBPS", "1.0")
 THROUGHPUT_MAX_AGE_HOURS = float(os.environ.get("PROXYIP_THROUGHPUT_MAX_AGE_HOURS", "72"))
 THROUGHPUT_CI_WEIGHT = float(os.environ.get("PROXYIP_THROUGHPUT_CI_WEIGHT", "0.4"))
 
-# Stage 4: local probe overlay. Disabled by default: the direct probe measures
-# client -> ProxyIP, while edgetunnel traffic actually goes client -> Worker ->
-# ProxyIP -> target, so the local data does not represent the production path.
-# PROXYIP_PROBE_ONLY=1 remains available for diagnostics; opt in to the overlay
-# explicitly with PROXYIP_LOCAL_PROBE_ENABLED=1 until it is redesigned.
+# Stage 4: local end-to-end probe overlay. The probe goes through the edgetunnel
+# Worker (client -> Worker -> ProxyIP -> target), matching the production path,
+# and is enabled by default once a fresh worker_e2e probe file exists. Legacy
+# direct-probe files are rejected by load_local_probe().
 PROBE_ONLY = os.environ.get("PROXYIP_PROBE_ONLY", "") == "1"
-LOCAL_PROBE_ENABLED = os.environ.get("PROXYIP_LOCAL_PROBE_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+LOCAL_PROBE_ENABLED = os.environ.get("PROXYIP_LOCAL_PROBE_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
 LOCAL_PROBE_PATH = DOCS / "probe_local.json"
 LOCAL_PROBE_WEIGHT = float(os.environ.get("PROXYIP_LOCAL_PROBE_WEIGHT", "0.6"))
 LOCAL_PROBE_MAX_AGE_HOURS = float(os.environ.get("PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS", "168"))
 LOCAL_THROUGHPUT_WEIGHT = float(os.environ.get("PROXYIP_LOCAL_THROUGHPUT_WEIGHT", "0.6"))
+LOCAL_E2E_SAMPLES = max(1, int(os.environ.get("PROXYIP_LOCAL_E2E_SAMPLES", "2")))
+LOCAL_E2E_WORKERS = max(1, int(os.environ.get("PROXYIP_LOCAL_E2E_WORKERS", str(E2E_WORKERS))))
+LOCAL_E2E_THROUGHPUT_TOP_N = max(0, int(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N", "10")))
+LOCAL_E2E_THROUGHPUT_BYTES = int(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_BYTES", str(2 * 1024 * 1024)))
+LOCAL_E2E_THROUGHPUT_TIMEOUT = float(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_TIMEOUT", "12"))
+E2E_DOWNLOAD_TARGET = (os.environ.get("PROXYIP_E2E_DOWNLOAD_TARGET", "speed.cloudflare.com").strip() or "speed.cloudflare.com")
 
 
 def now_iso() -> str:
@@ -198,6 +206,23 @@ def valid_ipv4(ip: str) -> bool:
         return addr.is_global
     except ValueError:
         return False
+
+
+def landing_family() -> str:
+    """Current landing address family selected by PROXYIP_IPV6_ENABLED."""
+    return "ipv6" if IPV6_ENABLED else "ipv4"
+
+
+def landing_support_key() -> str:
+    """Checker field that proves the selected landing family."""
+    return "supports_ipv6" if IPV6_ENABLED else "supports_ipv4"
+
+
+def landing_supported(item: dict | None) -> bool:
+    """True when a checker result has a successful probe for the selected landing family."""
+    if not isinstance(item, dict):
+        return False
+    return item.get("success") is True and item.get(landing_support_key()) is True
 
 
 def load_cloudflare_ipv4_networks() -> list[ipaddress.IPv4Network]:
@@ -560,12 +585,13 @@ def check_with_fallback(ip: str, deadline: float | None = None) -> dict:
     if checker_fault(result):
         result["checker_error"] = True
 
-    # 如果 cmliu API 成功，直接返回
-    if result.get("success") is True and result.get("supports_ipv4") is True:
+    # 如果 cmliu API 成功且符合当前落地族，直接返回
+    if landing_supported(result):
         return result
-    
-    # 如果 cmliu API 失败或超时，尝试直接 HTTPS 测试
-    if result.get("success") is False and ("timeout" in str(result.get("error", "")).lower() or "urlopen" in str(result.get("error", "")).lower()):
+
+    # IPv6 落地只能由 cmliu 的 IPv6 探测目标确认；直连 HTTPS 兜底只能证明 IPv4。
+    # 如果 cmliu API 失败或超时，且当前没有启用 IPv6 筛选，再尝试直接 HTTPS 测试
+    if not IPV6_ENABLED and result.get("success") is False and ("timeout" in str(result.get("error", "")).lower() or "urlopen" in str(result.get("error", "")).lower()):
         left = _remaining(deadline)
         if left <= 1:
             raise DeadlineExceeded(ip)
@@ -620,7 +646,7 @@ def probe_rtt(ip: str, samples: int = PROBE_SAMPLES, timeout: int = PROBE_TIMEOU
 def apply_probe(item: dict, probe: dict) -> dict:
     """把本地探测结果挂到候选上，latency_ms 改义为本机握手 P50。"""
     item["api_latency_ms"] = item.get("latency_ms")
-    exit_probe = ((item.get("probe_results") or {}).get("ipv4") or {})
+    exit_probe = ((item.get("probe_results") or {}).get(landing_family()) or {})
     if exit_probe.get("connect_ms") is not None:
         item["api_connect_ms"] = exit_probe.get("connect_ms")
     if exit_probe.get("tls_ms") is not None:
@@ -781,10 +807,10 @@ def combine_throughput(ci_mbps, local_mbps, history_mbps):
 
 
 def exit_info(item: dict) -> dict:
-    ex = (((item.get("probe_results") or {}).get("ipv4") or {}).get("exit") or {})
+    ex = (((item.get("probe_results") or {}).get(landing_family()) or {}).get("exit") or {})
     if ex:
         return ex
-    if item.get("method") == "direct_https":
+    if not IPV6_ENABLED and item.get("method") == "direct_https":
         return {
             "country": item.get("country"),
             "colo": item.get("colo"),
@@ -1059,6 +1085,112 @@ def _e2e_result(ip: str, verdict: str, sec: float, colo: str = "", note: str = "
     return {"ip": ip, "verdict": verdict, "sec": sec, "colo": colo, "note": note}
 
 
+def e2e_download_one(proxyip: str, worker_host: str, target: str, timeout: float, uuid_str: str | None = None,
+                     byte_budget: int | None = None) -> dict:
+    """Download a small payload through the real Worker -> ProxyIP path and report MB/s."""
+    uuid_str = E2E_UUID if uuid_str is None else uuid_str
+    byte_budget = LOCAL_E2E_THROUGHPUT_BYTES if byte_budget is None else byte_budget
+    result = {
+        "ok": False, "mbps": None, "bytes": 0, "duration_ms": 0,
+        "ttfb_ms": 0, "complete": False, "error": None,
+    }
+    started = time.monotonic()
+    ws = None
+    try:
+        ws = E2EWebSocket(worker_host, f"/?proxyip={proxyip}&{E2E_ED_PARAM}", timeout)
+        ws.send(e2e_vless_header(uuid_str, target, 443))
+        tunnel = E2ETunnel(ws, target)
+        tunnel.handshake()
+        req = (
+            f"GET /__down?bytes={byte_budget} HTTP/1.1\r\nHost: {target}\r\n"
+            "User-Agent: curl/8.0.0\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+        )
+        tunnel.send(req.encode())
+        deadline = time.monotonic() + timeout
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            if time.monotonic() > deadline:
+                raise TimeoutError("header timeout")
+            chunk = tunnel.recv()
+            if not chunk:
+                raise ConnectionError("closed before response headers")
+            buf += chunk
+        head, _, body = buf.partition(b"\r\n\r\n")
+        status_line = head.split(b"\r\n", 1)[0].decode("latin-1", "ignore")
+        if " 200" not in status_line:
+            raise RuntimeError(f"unexpected status {status_line[:60]}")
+        result["ttfb_ms"] = int((time.monotonic() - started) * 1000)
+        received = len(body)
+        began = time.monotonic()
+        while received < byte_budget:
+            elapsed = time.monotonic() - began
+            if elapsed >= timeout or time.monotonic() >= deadline:
+                break
+            if throughput_too_slow(received, elapsed):
+                break
+            chunk = tunnel.recv()
+            if not chunk:
+                break
+            received += len(chunk)
+        duration = time.monotonic() - began
+        if received <= 0 or duration <= 0:
+            raise RuntimeError("no payload received")
+        result.update({
+            "ok": True,
+            "mbps": round(received / 1_000_000 / duration, 3),
+            "bytes": received,
+            "duration_ms": int(duration * 1000),
+            "complete": received >= byte_budget,
+        })
+    except Exception as exc:  # noqa: BLE001 - local probe must not abort on one candidate
+        result["error"] = str(exc)[:100]
+    finally:
+        if ws is not None:
+            ws.close()
+    return result
+
+
+def e2e_local_candidate(ip: str, worker_host: str, target: str, timeout: float, uuid_str: str,
+                        samples: int | None = None, tester=None) -> dict:
+    """Run N Worker E2E requests for one candidate; produce overlay-compatible RTT fields."""
+    samples = LOCAL_E2E_SAMPLES if samples is None else max(1, samples)
+    tester = tester or e2e_test_one
+    proxyip = f"{ip}:443"
+    measured: list[int] = []
+    verdicts: list[str] = []
+    colo = None
+    for _ in range(samples):
+        raw = tester(proxyip, worker_host, target, timeout, uuid_str)
+        verdict = str((raw or {}).get("verdict") or "err")
+        verdicts.append(verdict)
+        if verdict == "OK":
+            try:
+                measured.append(int(round(float((raw or {}).get("sec") or 0.0) * 1000)))
+            except (TypeError, ValueError):
+                pass
+            colo = (raw or {}).get("colo") or colo
+    if measured:
+        measured.sort()
+        return {
+            "rtt_p50_ms": int(round(statistics.median(measured))),
+            "rtt_jitter_ms": measured[-1] - measured[0],
+            "rtt_samples": len(measured),
+            "rtt_ok": True,
+            "verdict": "OK",
+            "colo": colo,
+            "samples": samples,
+        }
+    return {
+        "rtt_p50_ms": None,
+        "rtt_jitter_ms": None,
+        "rtt_samples": 0,
+        "rtt_ok": False,
+        "verdict": verdicts[-1] if verdicts else "err",
+        "colo": colo,
+        "samples": samples,
+    }
+
+
 def e2e_test_one(proxyip: str, worker_host: str, target: str, timeout: float, uuid_str: str | None = None) -> dict:
     """Return OK only when the target responds without Cloudflare error 1034."""
     uuid_str = E2E_UUID if uuid_str is None else uuid_str
@@ -1280,14 +1412,14 @@ def probe_sample_deficit(item: dict) -> int:
 
 
 def load_local_probe_overlay(now_ts: datetime | None = None) -> dict | None:
-    """Only read the local probe file when the overlay is explicitly enabled."""
+    """Only read the local probe file when the overlay is enabled."""
     if not LOCAL_PROBE_ENABLED:
         return None
     return load_local_probe(now_ts)
 
 
 def load_local_probe(now_ts: datetime | None = None) -> dict | None:
-    """读取本机 PROXYIP_PROBE_ONLY 产出，超过保质期直接忽略。"""
+    """Read a stage-4 Worker E2E probe file; ignore stale, direct, or mismatched data."""
     if not LOCAL_PROBE_PATH.exists():
         return None
     try:
@@ -1295,6 +1427,14 @@ def load_local_probe(now_ts: datetime | None = None) -> dict | None:
     except Exception:
         return None
     if not isinstance(data, dict):
+        return None
+    # Old direct-probe files have no method and must never be merged: they measured
+    # client -> ProxyIP instead of client -> Worker -> ProxyIP -> target.
+    if data.get("method") != "worker_e2e":
+        return None
+    if data.get("target") != E2E_TARGET:
+        return None
+    if bool(data.get("ipv6_enabled")) != IPV6_ENABLED:
         return None
     probed_at = parse_timestamp(data.get("probed_at"))
     if probed_at is None:
@@ -1332,6 +1472,14 @@ def merge_local_probe(items: list[dict], local: dict | None) -> int:
             local_samples = int(local_rtt.get("rtt_samples") or 0)
             item["local_rtt_p50_ms"] = local_p50
             item["local_rtt_jitter_ms"] = local_rtt.get("rtt_jitter_ms")
+            item["local_e2e"] = {
+                "latency_ms": local_p50,
+                "jitter_ms": local_rtt.get("rtt_jitter_ms"),
+                "samples": local_samples,
+                "verdict": local_rtt.get("verdict") or "OK",
+                "colo": local_rtt.get("colo"),
+                "target": local.get("target"),
+            }
             if isinstance(item.get("rtt_p50_ms"), int) and isinstance(local_p50, int):
                 item["rtt_p50_ms"] = int(round(weight * local_p50 + (1 - weight) * item["rtt_p50_ms"]))
             elif isinstance(local_p50, int):
@@ -1701,6 +1849,10 @@ def slim_item(item: dict) -> dict:
         "eff_throughput_mbps": item.get("eff_throughput_mbps"),
         "throughput_source": item.get("throughput_source"),
         "local_rtt_p50_ms": item.get("local_rtt_p50_ms"),
+        "local_e2e": item.get("local_e2e"),
+        "supports_ipv4": item.get("supports_ipv4"),
+        "supports_ipv6": item.get("supports_ipv6"),
+        "inferred_stack": item.get("inferred_stack"),
         "stability": item.get("stability"),
         "e2e": item.get("e2e"),
         "portRemote": item.get("portRemote", 443),
@@ -1719,6 +1871,7 @@ def slim_item(item: dict) -> dict:
             "verified_bot": risk.get("verified_bot"),
             "asn": risk.get("asn"),
             "as_organization": risk.get("as_organization"),
+            "exit_ip": risk.get("exit_ip"),
             "country": risk.get("country"),
             "city": risk.get("city"),
             "candidate_colo": risk.get("candidate_colo"),
@@ -1857,7 +2010,7 @@ def load_ip_history() -> dict:
 
 def ip_history_success(item: dict) -> tuple[bool, int | None]:
     """success = 验证通过且本地握手成功，不受地区过滤和 ASN 截断影响。"""
-    verified = item.get("success") is True and item.get("supports_ipv4") is True
+    verified = landing_supported(item)
     if item.get("method") == "direct_https" or item.get("fallback_unverified"):
         verified = False  # 兜底探测没有经过第三方验证，在稳定性成功率里按失败计
     if not verified:
@@ -2037,7 +2190,16 @@ def run_throughput(items: list[dict]) -> dict:
 
 
 def probe_only_main() -> None:
-    """PROXYIP_PROBE_ONLY=1：只在本机跑探测，产出 docs/probe_local.json，不动任何 CI 状态。"""
+    """PROXYIP_PROBE_ONLY=1：本机经 edgetunnel Worker 做端到端探测，产出阶段 4 叠加文件。
+
+    本机只需要能通过 IPv4 访问 Worker；ProxyIP 的 IPv6 落地由 Worker 侧完成。
+    不打印 EDT_HOST/EDT_UUID，也不改 state/history/ip_history。
+    """
+    if not E2E_HOST or not E2E_UUID or not E2E_UUID_RE.fullmatch(E2E_UUID):
+        raise SystemExit(
+            "PROXYIP_PROBE_ONLY now runs the Worker E2E stage-4 probe and needs "
+            "EDT_HOST plus a valid EDT_UUID"
+        )
     ips = [x.strip() for x in (DOCS / "all.txt").read_text(encoding="utf-8").splitlines() if x.strip()] if (DOCS / "all.txt").exists() else []
     if not ips:
         full = read_json(DOCS / "full.json", {})
@@ -2045,47 +2207,75 @@ def probe_only_main() -> None:
     if not ips:
         raise SystemExit("PROBE_ONLY needs docs/all.txt or docs/full.json from a previous CI run")
 
-    print(f"probe-only: {len(ips)} ips from docs/all.txt", flush=True)
+    print(
+        f"worker e2e probe-only: {len(ips)} ips, target={E2E_TARGET}, "
+        f"ipv6_enabled={IPV6_ENABLED}, samples={LOCAL_E2E_SAMPLES}, workers={LOCAL_E2E_WORKERS}",
+        flush=True,
+    )
     rtt: dict[str, dict] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-        futures = {pool.submit(probe_rtt, ip): ip for ip in ips}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=LOCAL_E2E_WORKERS) as pool:
+        futures = {
+            pool.submit(e2e_local_candidate, ip, E2E_HOST, E2E_TARGET, E2E_TIMEOUT, E2E_UUID): ip
+            for ip in ips
+        }
         done = 0
         for fut in concurrent.futures.as_completed(futures):
             ip = futures[fut]
-            rtt[ip] = fut.result()
+            try:
+                rtt[ip] = fut.result()
+            except Exception as exc:  # noqa: BLE001 - keep probing other candidates
+                rtt[ip] = {
+                    "rtt_p50_ms": None, "rtt_jitter_ms": None, "rtt_samples": 0,
+                    "rtt_ok": False, "verdict": "err", "colo": None, "note": str(exc)[:80],
+                }
             done += 1
-            if done % 25 == 0 or done == len(ips):
-                print(f"rtt {done}/{len(ips)}", flush=True)
+            if done % 10 == 0 or done == len(ips):
+                ok = sum(1 for x in rtt.values() if x.get("rtt_ok"))
+                print(f"e2e-rtt {done}/{len(ips)} ok={ok}", flush=True)
 
     ordered = sorted(
-        ips,
-        key=lambda ip: (0 if rtt[ip].get("rtt_ok") else 1, rtt[ip].get("rtt_p50_ms") or 999999, ip),
+        (ip for ip in ips if rtt.get(ip, {}).get("rtt_ok")),
+        key=lambda ip: (rtt[ip].get("rtt_p50_ms") or 999999, ip),
     )
     current = read_current_ip()
-    pool_ips = ordered[:THROUGHPUT_TOP_N]
+    pool_ips = ordered[:LOCAL_E2E_THROUGHPUT_TOP_N]
     if current and current in ips and current not in pool_ips:
         pool_ips.append(current)
 
     throughput: dict[str, dict] = {}
     if pool_ips:
-        print(f"throughput probing {len(pool_ips)} ips ({THROUGHPUT_BYTES} bytes each)", flush=True)
+        print(
+            f"e2e throughput probing {len(pool_ips)} ips "
+            f"({LOCAL_E2E_THROUGHPUT_BYTES} bytes each via {E2E_DOWNLOAD_TARGET})",
+            flush=True,
+        )
         for index, ip in enumerate(pool_ips, 1):
-            outcome = probe_throughput(ip)
-            throughput[ip] = outcome
+            outcome = e2e_download_one(
+                f"{ip}:443", E2E_HOST, E2E_DOWNLOAD_TARGET,
+                LOCAL_E2E_THROUGHPUT_TIMEOUT, E2E_UUID, LOCAL_E2E_THROUGHPUT_BYTES,
+            )
+            if outcome.get("ok"):
+                throughput[ip] = outcome
             detail = f"{outcome.get('mbps')} MB/s" if outcome.get("ok") else f"failed: {outcome.get('error')}"
-            print(f"throughput {index}/{len(pool_ips)} {ip} {detail}", flush=True)
+            print(f"e2e-throughput {index}/{len(pool_ips)} {ip} {detail}", flush=True)
 
     payload = {
         "probed_at": now_iso(),
-        "site": "local",
+        "site": "worker_e2e",
+        "method": "worker_e2e",
+        "target": E2E_TARGET,
+        "download_target": E2E_DOWNLOAD_TARGET,
+        "ipv6_enabled": IPV6_ENABLED,
         "rtt": rtt,
-        "throughput": {ip: out for ip, out in throughput.items() if out.get("ok")},
+        "throughput": throughput,
         "count": len(rtt),
-        "throughput_count": len([x for x in throughput.values() if x.get("ok")]),
+        "throughput_count": len(throughput),
         "settings": {
-            "rtt_samples": PROBE_SAMPLES,
-            "throughput_bytes": THROUGHPUT_BYTES,
-            "throughput_top_n": THROUGHPUT_TOP_N,
+            "samples": LOCAL_E2E_SAMPLES,
+            "workers": LOCAL_E2E_WORKERS,
+            "timeout_s": E2E_TIMEOUT,
+            "throughput_bytes": LOCAL_E2E_THROUGHPUT_BYTES,
+            "throughput_top_n": LOCAL_E2E_THROUGHPUT_TOP_N,
             "rtt_weight": LOCAL_PROBE_WEIGHT,
             "throughput_weight": LOCAL_THROUGHPUT_WEIGHT,
             "max_age_hours": LOCAL_PROBE_MAX_AGE_HOURS,
@@ -2096,8 +2286,7 @@ def probe_only_main() -> None:
     LOCAL_PROBE_PATH.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"wrote {LOCAL_PROBE_PATH}", flush=True)
     print(
-        "local probe is diagnostic only while the overlay is disabled; "
-        "set PROXYIP_LOCAL_PROBE_ENABLED=1 to merge it in CI",
+        "stage 4 worker E2E overlay file written; commit docs/probe_local.json to let CI merge it",
         flush=True,
     )
 
@@ -2127,10 +2316,10 @@ def run_checks(ips: list[str], workers: int, label: str = "checked", deadline: f
                 skipped += 1
                 continue
             out.append(item)
-            if item.get("success") is True and item.get("supports_ipv4") is True:
+            if landing_supported(item):
                 valid += 1
             if done % 25 == 0 or done == len(ips):
-                print(f"{label} {done}/{len(ips)} ipv4_valid={valid}", flush=True)
+                print(f"{label} {done}/{len(ips)} {landing_family()}_valid={valid}", flush=True)
     if skipped:
         print(f"{label}: budget exhausted, {skipped}/{len(ips)} IPs not attempted", flush=True)
     return out
@@ -2193,13 +2382,13 @@ def main() -> None:
     results = retry_checker_faults(results)
 
     verified = []
-    success_not_ipv4 = 0
+    success_not_landing = 0
     for item in results:
-        if item.get("success") is True and item.get("supports_ipv4") is True:
+        if landing_supported(item):
             verified.append(enrich(item, by_ip.get(item["ip"]), stability_for(ip_history, item["ip"])))
         elif item.get("success") is True:
-            success_not_ipv4 += 1
-    print(f"ipv4_valid={len(verified)}")
+            success_not_landing += 1
+    print(f"{landing_family()}_valid={len(verified)}")
 
     checker_errors = sum(1 for r in results if r.get("checker_error"))
     print(f"checker errors: {checker_errors}/{len(results)}")
@@ -2310,15 +2499,23 @@ def main() -> None:
         "summary": {
             "source_count": len(source_stats),
             "sources": source_stats,
-            "candidate_filter": "third-party ProxyIP only; Cloudflare official IP ranges excluded; IPv4 only; text/domain sources, manual allowlist and denylist supported; target exit region enforced; cmliu-valid candidates in the target countries must pass the end-to-end 1034 check through the edgetunnel Worker or they are excluded",
+            "candidate_filter": (
+                "third-party ProxyIP entry candidates only (entry addresses remain IPv4 from the configured sources); "
+                "Cloudflare official IP ranges excluded; text/domain sources, manual allowlist and denylist supported; "
+                f"landing family={'IPv6' if IPV6_ENABLED else 'IPv4'} enforced via cmliu {landing_support_key()}=true "
+                f"(PROXYIP_IPV6_ENABLED={'true' if IPV6_ENABLED else 'false'}); target exit region enforced; "
+                "cmliu-valid candidates in the target countries must pass the end-to-end 1034 check through the edgetunnel Worker or they are excluded"
+            ),
             "target_countries": sorted(TARGET_COUNTRIES),
+            "ipv6_enabled": IPV6_ENABLED,
+            "landing_family": landing_family(),
             "primary_countries": sorted(PRIMARY_COUNTRIES),
             "dns_always_countries": list(DNS_ALWAYS_COUNTRIES),
             "dns_optional_countries": list(DNS_OPTIONAL_COUNTRIES),
             "dns_include_sg": DNS_INCLUDE_SG,
             "preferred_colos": PREFERRED_COLOS,
             "selection_policy": "primary is one stable IP from DE/US that is always published to DNS; DE and US each get one DNS A record; SG is always selected/stored but only written to DNS when PROXYIP_DNS_INCLUDE_SG is enabled",
-            "ranking": "four stages (local RTT/jitter, rolling stability, throughput, optional local probe overlay disabled by default): quality gate first (bot score >= min, target region, no corporateProxy/verifiedBot, third-party verification, local handshake latency <= max, jitter <= max, enough probe samples, 7d success rate), then effective latency = blended local P50 + jitter weight + stability penalty + transfer time of a fixed payload; bot score only breaks ties inside the gate",
+            "ranking": "four stages (local RTT/jitter, rolling stability, throughput, local end-to-end probe through the edgetunnel Worker overlaid by default when fresh worker_e2e data exists): quality gate first (bot score >= min, target region, no corporateProxy/verifiedBot, third-party verification, local handshake latency <= max, jitter <= max, enough probe samples, 7d success rate), then effective latency = blended local P50 + jitter weight + stability penalty + transfer time of a fixed payload; bot score only breaks ties inside the gate",
             "latency_metric": "local TCP+TLS handshake P50 in ms; third-party checker round trip kept as api_latency_ms; measured download throughput folded in as transfer time",
             "probe": {
                 "samples": PROBE_SAMPLES,
@@ -2344,6 +2541,9 @@ def main() -> None:
             "local_probe": {
                 "enabled": LOCAL_PROBE_ENABLED,
                 "present": bool(local_probe),
+                "method": local_probe.get("method") if local_probe else "worker_e2e",
+                "target": local_probe.get("target") if local_probe else E2E_TARGET,
+                "ipv6_enabled": local_probe.get("ipv6_enabled") if local_probe else IPV6_ENABLED,
                 "age_hours": local_probe.get("_age_hours") if local_probe else None,
                 "merged_rtt": merged_local,
                 "weight": LOCAL_PROBE_WEIGHT,
@@ -2364,7 +2564,10 @@ def main() -> None:
             "total_candidates": len(candidates),
             "cmliu_ipv4_valid_before_region_filter": pre_region_valid_count,
             "cmliu_ipv4_valid": len(valid),
-            "cmliu_success_not_ipv4": success_not_ipv4,
+            "cmliu_valid_before_region_filter": pre_region_valid_count,
+            "cmliu_valid": len(valid),
+            "cmliu_success_not_ipv4": success_not_landing,
+            "cmliu_success_not_landing": success_not_landing,
             "current_ip": current["ip"],
             "checked_at": now_iso(),
             "checker": CHECK_API,

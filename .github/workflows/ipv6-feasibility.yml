@@ -9,7 +9,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
@@ -28,3 +28,23 @@ jobs:
           EDT_UUID: ${{ secrets.EDT_UUID }}
           PYTHONIOENCODING: utf-8
         run: python3 scripts/ipv6_feasibility.py
+
+      - name: Generate with IPv6 landing enabled (dry run, no deploy)
+        env:
+          CHECK_APIS: ${{ secrets.CHECK_APIS != '' && secrets.CHECK_APIS || 'https://check.proxyip.cmliussss.net/check,https://api.check.proxyip.cmliussss.net/check' }}
+          EDT_HOST: ${{ secrets.EDT_HOST }}
+          EDT_UUID: ${{ secrets.EDT_UUID }}
+          EDT_TARGET: urlimage.cc
+          EDT_WORKERS: "8"
+          EDT_TIMEOUT: "12"
+          PROXYIP_E2E_REQUIRED: "1"
+          PROXYIP_IPV6_ENABLED: "1"
+          PROXYIP_TARGET_COUNTRIES: "SG,DE,US"
+          PROXYIP_PREFERRED_COLOS: "SIN,FRA,IAD"
+          PROXYIP_RECORD_NAME: "sgde.181300.xyz"
+          PROXYIP_DNS_INCLUDE_SG: "true"
+          PYTHONIOENCODING: utf-8
+        run: |
+          python3 build_dataset.py
+          python3 scripts/validate_outputs.py
+          python3 -m unittest discover -s tests

@@ -382,9 +382,21 @@ class LocalProbeTest(unittest.TestCase):
     def _write(self, payload: dict) -> None:
         build_dataset.LOCAL_PROBE_PATH.write_text(json.dumps(payload), encoding="utf-8")
 
+    def _e2e_payload(self, probed_at: str, **overrides) -> dict:
+        payload = {
+            "probed_at": probed_at,
+            "method": "worker_e2e",
+            "target": build_dataset.E2E_TARGET,
+            "ipv6_enabled": build_dataset.IPV6_ENABLED,
+            "rtt": {"10.0.0.1": {"rtt_ok": True}},
+            "throughput": {},
+        }
+        payload.update(overrides)
+        return payload
+
     def test_fresh_file_is_loaded_with_age(self) -> None:
         now = datetime.now(UTC)
-        self._write({"probed_at": now.isoformat(), "rtt": {"10.0.0.1": {"rtt_ok": True}}, "throughput": {}})
+        self._write(self._e2e_payload(now.isoformat()))
 
         loaded = build_dataset.load_local_probe(now)
 
@@ -393,7 +405,7 @@ class LocalProbeTest(unittest.TestCase):
 
     def test_overlay_is_disabled_unless_explicitly_enabled(self) -> None:
         now = datetime.now(UTC)
-        self._write({"probed_at": now.isoformat(), "rtt": {"10.0.0.1": {"rtt_ok": True}}, "throughput": {}})
+        self._write(self._e2e_payload(now.isoformat()))
 
         with mock.patch.object(build_dataset, "LOCAL_PROBE_ENABLED", False):
             self.assertIsNone(build_dataset.load_local_probe_overlay(now))
@@ -403,12 +415,26 @@ class LocalProbeTest(unittest.TestCase):
     def test_stale_file_is_ignored(self) -> None:
         now = datetime.now(UTC)
         stale = now.timestamp() - (build_dataset.LOCAL_PROBE_MAX_AGE_HOURS + 1) * 3600
+        self._write(self._e2e_payload(datetime.fromtimestamp(stale, UTC).isoformat()))
+
+        self.assertIsNone(build_dataset.load_local_probe(now))
+
+    def test_legacy_direct_probe_file_is_ignored(self) -> None:
+        now = datetime.now(UTC)
         self._write({
-            "probed_at": datetime.fromtimestamp(stale, UTC).isoformat(),
+            "probed_at": now.isoformat(),
+            "site": "local",
             "rtt": {"10.0.0.1": {"rtt_ok": True}},
             "throughput": {},
         })
 
+        self.assertIsNone(build_dataset.load_local_probe(now))
+
+    def test_mismatched_target_or_family_is_ignored(self) -> None:
+        now = datetime.now(UTC)
+        self._write(self._e2e_payload(now.isoformat(), target="other.example"))
+        self.assertIsNone(build_dataset.load_local_probe(now))
+        self._write(self._e2e_payload(now.isoformat(), ipv6_enabled=not build_dataset.IPV6_ENABLED))
         self.assertIsNone(build_dataset.load_local_probe(now))
 
     def test_merge_local_probe_blends_rtt_and_keeps_worse_jitter(self) -> None:
@@ -429,6 +455,7 @@ class LocalProbeTest(unittest.TestCase):
         self.assertEqual(item["rtt_jitter_ms"], 400)
         self.assertEqual(item["rtt_samples_effective"], 3)
         self.assertEqual(item["local_throughput_mbps"], 6.0)
+        self.assertEqual(item["local_e2e"]["latency_ms"], 600)
 
     def test_merge_local_probe_rescues_failed_ci_probe(self) -> None:
         item = make_item("10.0.0.1", latency=1000)
@@ -443,6 +470,81 @@ class LocalProbeTest(unittest.TestCase):
         self.assertEqual(item["rtt_p50_ms"], 700)
         self.assertEqual(item["latency_ms"], 700)
         self.assertEqual(build_dataset.probe_sample_deficit(item), 0)
+
+
+class Ipv6LandingTest(unittest.TestCase):
+    def _patch(self, value: bool) -> None:
+        patcher = mock.patch.object(build_dataset, "IPV6_ENABLED", value)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _item(self) -> dict:
+        return {
+            "ip": "10.0.0.1",
+            "success": True,
+            "supports_ipv4": False,
+            "supports_ipv6": True,
+            "probe_results": {
+                "ipv4": {"exit": {"ip": "1.1.1.1", "country": "US", "asn": 1}},
+                "ipv6": {"exit": {"ip": "2001:db8::1", "country": "DE", "asn": 2, "colo": "FRA"}},
+            },
+        }
+
+    def test_default_filter_still_requires_ipv4_landing(self) -> None:
+        self._patch(False)
+        self.assertFalse(build_dataset.landing_supported(self._item()))
+        self.assertEqual(build_dataset.exit_info(self._item())["country"], "US")
+
+    def test_ipv6_enabled_requires_ipv6_landing(self) -> None:
+        self._patch(True)
+        self.assertTrue(build_dataset.landing_supported(self._item()))
+        self.assertEqual(build_dataset.exit_info(self._item())["country"], "DE")
+        enriched = build_dataset.enrich(self._item(), {"sources": ["s"], "country_hint": "US"}, build_dataset.default_stability())
+        self.assertEqual(enriched["risk"]["country"], "DE")
+        self.assertEqual(enriched["risk"]["exit_ip"], "2001:db8::1")
+
+    def test_ip_history_success_uses_selected_landing(self) -> None:
+        item = self._item()
+        self._patch(False)
+        self.assertFalse(build_dataset.ip_history_success(item)[0])
+        self._patch(True)
+        self.assertTrue(build_dataset.ip_history_success(item)[0])
+
+    def test_direct_https_fallback_is_disabled_in_ipv6_mode(self) -> None:
+        self._patch(True)
+        failed = {"ip": "10.0.0.1", "success": False, "error": "timeout"}
+        with mock.patch.object(build_dataset, "check_cmliu", return_value=failed), \
+                mock.patch.object(build_dataset, "check_https_direct") as direct:
+            result = build_dataset.check_with_fallback("10.0.0.1")
+        self.assertFalse(result["success"])
+        direct.assert_not_called()
+
+
+class E2ELocalProbeTest(unittest.TestCase):
+    def test_candidate_uses_median_and_jitter_of_ok_samples(self) -> None:
+        samples = iter([
+            {"verdict": "OK", "sec": 0.40, "colo": "FRA"},
+            {"verdict": "OK", "sec": 0.60, "colo": "FRA"},
+            {"verdict": "1034", "sec": 0.20, "colo": "FRA"},
+        ])
+        result = build_dataset.e2e_local_candidate(
+            "10.0.0.1", "worker.example", "example.com", 5, "00000000-0000-0000-0000-000000000000",
+            samples=3, tester=lambda *args: next(samples),
+        )
+        self.assertTrue(result["rtt_ok"])
+        self.assertEqual(result["rtt_p50_ms"], 500)
+        self.assertEqual(result["rtt_jitter_ms"], 200)
+        self.assertEqual(result["rtt_samples"], 2)
+        self.assertEqual(result["verdict"], "OK")
+
+    def test_candidate_all_failed_records_verdict(self) -> None:
+        result = build_dataset.e2e_local_candidate(
+            "10.0.0.1", "worker.example", "example.com", 5, "00000000-0000-0000-0000-000000000000",
+            samples=2, tester=lambda *args: {"verdict": "timeout", "sec": 5.0, "colo": ""},
+        )
+        self.assertFalse(result["rtt_ok"])
+        self.assertEqual(result["rtt_samples"], 0)
+        self.assertEqual(result["verdict"], "timeout")
 
 
 class IpHistoryStorageTest(unittest.TestCase):
