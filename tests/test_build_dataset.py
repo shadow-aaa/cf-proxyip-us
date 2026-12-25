@@ -847,6 +847,38 @@ class E2EFilterTest(unittest.TestCase):
         self.assertEqual(stats["verdicts"], {"OK": 1, "1034": 1, "timeout": 1, "ws-fail": 1})
         self.assertEqual(stats["excluded_ips"], ["2.2.2.2", "3.3.3.3", "4.4.4.4"])
 
+    def test_filter_only_tests_us_and_keeps_other_regions_untouched(self) -> None:
+        items = [
+            {"ip": "1.1.1.1", "risk": {"country": "US"}},
+            {"ip": "2.2.2.2", "risk": {"country": "DE"}},
+            {"ip": "3.3.3.3", "risk": {"country": "SG"}},
+            {"ip": "4.4.4.4", "risk": {"country": "US"}},
+        ]
+        fake = {
+            "1.1.1.1": {"verdict": "OK", "sec": 0.5, "colo": "IAD"},
+            "4.4.4.4": {"verdict": "1034", "sec": 0.5, "colo": "IAD"},
+        }
+        kept, stats = build_dataset.filter_e2e_verified(
+            items,
+            host="worker.example",
+            uuid_str="00000000-0000-0000-0000-000000000000",
+            target="example.com",
+            workers=2,
+            timeout=1,
+            tester=lambda ip, *args: fake[ip],
+            countries={"US"},
+        )
+        self.assertEqual([x["ip"] for x in kept], ["1.1.1.1", "2.2.2.2", "3.3.3.3"])
+        self.assertEqual(kept[0]["e2e"], {"verdict": "OK", "latency_ms": 500, "colo": "IAD"})
+        self.assertNotIn("e2e", kept[1])
+        self.assertNotIn("e2e", kept[2])
+        self.assertEqual(stats["countries"], ["US"])
+        self.assertEqual(stats["tested"], 2)
+        self.assertEqual(stats["passed"], 1)
+        self.assertEqual(stats["excluded"], 1)
+        self.assertEqual(stats["verdicts"], {"OK": 1, "1034": 1})
+        self.assertEqual(stats["excluded_ips"], ["4.4.4.4"])
+
     def test_tester_exception_excludes_candidate(self) -> None:
         def broken(ip, *args):
             raise RuntimeError("boom")

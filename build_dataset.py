@@ -98,6 +98,8 @@ E2E_WORKERS = max(1, int(os.environ.get("EDT_WORKERS", "8")))
 E2E_TIMEOUT = float(os.environ.get("EDT_TIMEOUT", "12"))
 E2E_REQUIRED = os.environ.get("PROXYIP_E2E_REQUIRED", "") == "1"
 E2E_ENABLED = bool(E2E_HOST and E2E_UUID)
+# 1034 端到端限制只对 US 候选执行；SG/DE 候选不测试、不因 1034 被排除。
+E2E_COUNTRIES = {"US"}
 E2E_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 FALLBACK_SOURCES: list[dict] = []
 CURRENT_MIN_BOT_SCORE = int(os.environ.get("PROXYIP_CURRENT_MIN_BOT_SCORE", "80"))
@@ -1142,18 +1144,30 @@ def run_e2e_checks(ips: list[str], host: str, uuid_str: str, target: str, timeou
 
 def filter_e2e_verified(items: list[dict], *, host: str | None = None, uuid_str: str | None = None,
                         target: str | None = None, workers: int | None = None, timeout: float | None = None,
-                        tester=None) -> tuple[list[dict], dict]:
-    """Exclude every candidate that does not return a non-1034 response through the edgetunnel Worker."""
+                        tester=None, countries: set[str] | None = None) -> tuple[list[dict], dict]:
+    """Exclude every in-scope candidate that does not return a non-1034 response through edgetunnel.
+
+    countries=None tests all items (legacy behaviour); passing {"US"} tests only US candidates and
+    keeps other regions untouched without adding an e2e verdict to them.
+    """
     host = E2E_HOST if host is None else host
     uuid_str = E2E_UUID if uuid_str is None else uuid_str
     target = E2E_TARGET if target is None else target
     workers = E2E_WORKERS if workers is None else workers
     timeout = E2E_TIMEOUT if timeout is None else timeout
-    results = run_e2e_checks([x["ip"] for x in items], host, uuid_str, target, timeout, workers, tester=tester)
+    scope = None if countries is None else {str(c).strip().upper() for c in countries if str(c).strip()}
+    scoped_items = items if scope is None else [x for x in items if item_country(x) in scope]
+    results = run_e2e_checks([x["ip"] for x in scoped_items], host, uuid_str, target, timeout, workers, tester=tester)
     verdicts: dict[str, int] = {}
     kept: list[dict] = []
     excluded_ips: list[str] = []
+    tested = 0
+    passed = 0
     for item in items:
+        if scope is not None and item_country(item) not in scope:
+            kept.append(item)
+            continue
+        tested += 1
         result = results.get(item["ip"]) or {"verdict": "missing", "sec": 0.0, "colo": ""}
         verdict = str(result.get("verdict") or "err")
         verdicts[verdict] = verdicts.get(verdict, 0) + 1
@@ -1164,14 +1178,16 @@ def filter_e2e_verified(items: list[dict], *, host: str | None = None, uuid_str:
                 latency_ms = 0
             item["e2e"] = {"verdict": "OK", "latency_ms": latency_ms, "colo": result.get("colo") or None}
             kept.append(item)
+            passed += 1
         else:
             excluded_ips.append(item["ip"])
     stats = {
         "enabled": True,
         "target": target,
-        "tested": len(items),
-        "passed": len(kept),
-        "excluded": len(items) - len(kept),
+        "countries": sorted(scope) if scope is not None else [],
+        "tested": tested,
+        "passed": passed,
+        "excluded": tested - passed,
         "verdicts": verdicts,
         "excluded_ips": excluded_ips,
     }
@@ -2181,6 +2197,7 @@ def main() -> None:
     e2e_stats = {
         "enabled": E2E_ENABLED,
         "target": E2E_TARGET,
+        "countries": sorted(E2E_COUNTRIES),
         "tested": 0,
         "passed": 0,
         "excluded": 0,
@@ -2188,22 +2205,28 @@ def main() -> None:
         "excluded_ips": [],
     }
     if E2E_ENABLED and verified:
-        print(
-            f"e2e 1034 check: {len(verified)} cmliu-valid candidates through edgetunnel Worker "
-            f"(workers={E2E_WORKERS}, timeout={E2E_TIMEOUT}s, target={E2E_TARGET})",
-            flush=True,
-        )
-        verified, e2e_stats = filter_e2e_verified(verified)
-        print(
-            f"e2e 1034 result: passed={e2e_stats['passed']}/{e2e_stats['tested']} "
-            f"excluded={e2e_stats['excluded']} verdicts={e2e_stats['verdicts']}",
-            flush=True,
-        )
-        if not verified:
-            raise SystemExit(
-                f"e2e 1034 filter excluded all {e2e_stats['tested']} candidates (verdicts={e2e_stats['verdicts']}); "
-                "refusing to publish an empty list, live data left unchanged"
+        e2e_scope = [x for x in verified if item_country(x) in E2E_COUNTRIES]
+        if e2e_scope:
+            print(
+                f"e2e 1034 check: {len(e2e_scope)} US cmliu-valid candidates through edgetunnel Worker "
+                f"(workers={E2E_WORKERS}, timeout={E2E_TIMEOUT}s, target={E2E_TARGET}); "
+                f"skipping {len(verified) - len(e2e_scope)} non-US candidates",
+                flush=True,
             )
+            verified, e2e_stats = filter_e2e_verified(verified, countries=E2E_COUNTRIES)
+            print(
+                f"e2e 1034 result: passed={e2e_stats['passed']}/{e2e_stats['tested']} "
+                f"excluded={e2e_stats['excluded']} verdicts={e2e_stats['verdicts']}",
+                flush=True,
+            )
+            if e2e_stats["passed"] == 0:
+                raise SystemExit(
+                    f"e2e 1034 filter excluded all {e2e_stats['tested']} US candidates "
+                    f"(verdicts={e2e_stats['verdicts']}); refusing to publish without a US candidate "
+                    "that passes the 1034 check, live data left unchanged"
+                )
+        else:
+            print("e2e 1034 check: no US candidates to test (SG/DE are not checked)", flush=True)
     e2e_excluded = set(e2e_stats.get("excluded_ips") or [])
     public_e2e_stats = {k: v for k, v in e2e_stats.items() if k != "excluded_ips"}
 
@@ -2265,7 +2288,7 @@ def main() -> None:
         "summary": {
             "source_count": len(source_stats),
             "sources": source_stats,
-            "candidate_filter": "third-party ProxyIP only; Cloudflare official IP ranges excluded; IPv4 only; text/domain sources, manual allowlist and denylist supported; target exit region enforced; cmliu-valid candidates must pass the end-to-end 1034 check through the edgetunnel Worker or they are excluded",
+            "candidate_filter": "third-party ProxyIP only; Cloudflare official IP ranges excluded; IPv4 only; text/domain sources, manual allowlist and denylist supported; target exit region enforced; cmliu-valid US candidates must pass the end-to-end 1034 check through the edgetunnel Worker or they are excluded; SG/DE candidates skip the 1034 check",
             "target_countries": sorted(TARGET_COUNTRIES),
             "primary_countries": sorted(PRIMARY_COUNTRIES),
             "dns_always_countries": list(DNS_ALWAYS_COUNTRIES),
