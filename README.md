@@ -76,10 +76,11 @@ GitHub Actions（cron `*/30 * * * *` UTC，也可手动触发；SG 的 DNS 开�
  ├─ build_dataset.py
  │   ├─ ① 收集      文本源 + 域名源 + allowlist + 当前 DNS IP，剔除 Cloudflare 官方段和 denylist
  │   ├─ ② 预算      按优先级取前 PROXYIP_MAX_CANDIDATES（默认 2000）
- │   ├─ ③ 验证      cmliu 检测接口（CHECK_APIS 依次故障转移）：出口 IPv4、国家、ASN、colo、bot score
+ │   ├─ ③ 验证      cmliu 检测接口（CHECK_APIS 依次故障转移）：落地族由国家/ASN/colo/bot score 所在出口判定
+ │   │              PROXYIP_IPV6_ENABLED 默认关闭（要求 supports_ipv4）；打开时要求 supports_ipv6（IPv6 落地）
  │   │              接口自身故障的 IP 退避后低并发重测一轮；无有效 IP 且接口故障 ≥90% 时直接退出、不发布
  │   ├─ ③b 1034 限制 所有目标地区候选（SG/DE/US）经 edgetunnel Worker 做端到端访问；返回 1034、超时、握手失败等直接排除
- │   ├─ ④ 测速排序  本机 TCP+TLS RTT → 7 天稳定性 → 前 30 个下载 10MB 测吞吐 → 本机探测叠加（默认停用）
+ │   ├─ ④ 测速排序  本机 TCP+TLS RTT → 7 天稳定性 → 前 30 个下载 10MB 测吞吐 → 阶段 4 经 Worker 端到端叠加（有新鲜数据时）
  │   ├─ ⑤ 过滤      只留目标国家（本 fork SG/DE/US），同一 ASN 最多 10 个（主 IP 永远保留）
  │   ├─ ⑥ 选主      主 IP 只在 DE/US 中选且健康就保留；主 IP 被 1034 限制排除时立即 failover，其他连续失败才 failover
  │   └─ ⑦ 输出      docs/*.txt / *.json、ip_history.json
@@ -96,7 +97,7 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 
 ## 候选来源
 
-只收第三方中转 ProxyIP，下载 `https://www.cloudflare.com/ips-v4` 后剔除 Cloudflare 自身的 IP 段。
+只收第三方中转 ProxyIP 入口，当前入口地址来自 IPv4 源（文本源/域名 A 记录），下载 `https://www.cloudflare.com/ips-v4` 后剔除 Cloudflare 自身的 IP 段。`PROXYIP_IPV6_ENABLED` 管的是**落地地址族**，不是入口地址族。
 
 | 来源 | 类型 | 说明 |
 |---|---|---|
@@ -130,13 +131,14 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
   1. `https://check.proxyip.cmliussss.net/check`：目前唯一实测可用的主接口。
   2. `https://api.check.proxyip.cmliussss.net/check`：上游 2026-10-21 加 `API_HOST` 后官方页面改调的 API 域名，但截至 2026-11-07 它跑在 Cloudflare Snippets 上，探测全部返回 `connect() is not available in Snippets`。保留作备用，上游修好后自动生效。
   - `api.090227.xyz` 已于 2026-11-06 改为 Snippets，同样不可用，已移除。
-- 每个候选调用 `<CHECK_API>?proxyip=<ip>`（并发 24，单次超时 35 秒，每个接口最多试 2 次），读取 `probe_results.ipv4.exit` 里的国家、ASN、colo 和 Cloudflare bot management 字段。
+- 每个候选调用 `<CHECK_API>?proxyip=<ip>`（并发 24，单次超时 35 秒，每个接口最多试 2 次），默认读取 `probe_results.ipv4.exit`；`PROXYIP_IPV6_ENABLED=1` 时读取 `probe_results.ipv6.exit`，并以此为风险、地区、ASN、colo 和 Cloudflare bot management 字段。
 - **接口故障转移**：网络 / HTTP 错误，或返回 `connect() is not available` 这类接口自身故障时，换下一个接口；候选本身不通（如 connection refused）不换。
 - **1034 端到端限制（所有目标地区）**：通过 cmliu 检测的 **目标地区候选（SG/DE/US）**都要经 edgetunnel Worker 走一次真实 VLESS + WebSocket 访问目标站点（默认 `urlimage.cc`）；返回 `error code: 1034`、超时、握手失败等非正常响应的候选直接排除出候选池和所有输出。主 IP 被排除会立即触发 failover（不等连续失败阈值）；若所有被测目标候选都被排除，流程直接中止，线上数据保持不变。
 - **退避重试**：第一轮仍是接口故障的 IP，等 `CHECKER_RETRY_DELAY_S`（30 秒）后用 `CHECKER_RETRY_WORKERS`（6）并发再测一轮。重试轮总时长不超过 `CHECKER_RETRY_BUDGET_S`（300 秒），且必须在脚本启动后 `CHECKER_RETRY_CUTOFF_S`（1200 秒）内结束；每次请求、响应体读取和直连探测都受这个截止时间约束，没测完的 IP 保留第一轮结果。
 - **错误样本**：接口故障按「接口: 错误」分组打印前 5 条。样本只记录每个 IP 最终停下的那个接口，前面接口的错误会被覆盖（含 HTTP 状态码和响应体前 200 字节，重试轮不读响应体），直接在 Actions 日志里定位。
 - **故障保护**：没有任何有效 IP 且 ≥90% 结果是接口故障时，脚本以 `all ProxyIP checkers look broken` 退出，不发布空列表，线上数据保持不变。
-- 只接受 `success=true` **且** `supports_ipv4=true`。出口走 IPv6 的 `ipv6_only` 代理目前会被丢弃（通常约占验证成功数的一半）。
+- 落地地址族由 `PROXYIP_IPV6_ENABLED` 控制：**关闭（默认）** 只接受 `success=true` 且 `supports_ipv4=true`；**打开** 只接受 `success=true` 且 `supports_ipv6=true`（IPv6 落地）。入口地址族不参与这个开关，现有 IPv4 入口候选即可用于 IPv6 落地；`ipv6_only` 候选在开关打开时才进入池子。
+- IPv6 模式的 cmliu 结果没有 `direct_https` 兜底：直连 HTTPS 只能证明 IPv4，不能证明 IPv6 落地；接口故障时这类候选不会被当作有效候选。
 - 接口依次尝试，遇到第一个**不是接口故障**的结果就停；用这个最终结果判断：`success=false` 且错误文本含 `timeout` 或 `urlopen` 时，退回直连 HTTPS 探测（`direct_https`）。响应体读取阶段的连接重置等不含这两个词的错误不会回退。这类结果标记 `fallback_unverified`、加 200000 排序惩罚、不能成为健康主 IP，在 7 天成功率里按**失败**计（所以接口长时间故障会拉低历史成功率）。
 
 ## 排序与测速：四个阶段
@@ -148,7 +150,7 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 | 1 | 本地 RTT 与抖动 | 全部通过验证的候选 | 低，只握手不传数据 |
 | 2 | 7 天成功率与历史平均延迟 | 已被巡检过的 IP | 免费，读 `docs/ip_history.json` |
 | 3 | 真实下载吞吐 | 阶段 1 筛出的 Top N + 当前主 IP | 高，每个 IP 下载 10MB |
-| 4 | 本机探测数据 | 可选，默认停用 | 由本机承担 |
+| 4 | 经 Worker 的本机端到端数据 | 可选；有新鲜 `worker_e2e` 文件时默认叠加 | 由本机承担 |
 
 ### 阶段 1：本地 RTT 与抖动
 
@@ -190,27 +192,24 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
          + PROXYIP_THROUGHPUT_WEIGHT × 传 PROXYIP_THROUGHPUT_BYTES 的耗时
 ```
 
-### 阶段 4：本机探测叠加（默认停用）
+### 阶段 4：经 Worker 的本机端到端探测叠加
 
-**默认不参与排序**。`PROXYIP_PROBE_ONLY=1` 的本机探测是 `本机 → ProxyIP` 直连，而 edgetunnel 实际流量是 `客户端 → Worker → ProxyIP → 目标`：透传 ProxyIP 的是 Worker，不是你的本机。本机直连测到的延迟/吞吐主要反映你的宽带到 ProxyIP 的路径，不能代表 Worker 入口 colo 到 ProxyIP 的生产路径，所以暂不叠加到排序。
-
-`docs/probe_local.json` 仍可由 `PROXYIP_PROBE_ONLY=1` 生成，作为本机直连诊断数据；默认不读取、不合并，`full.json` 的 `summary.local_probe.enabled` 为 `false`。旧逻辑仅在显式设置 `PROXYIP_LOCAL_PROBE_ENABLED=1` 时启用（不推荐，等改成经 Worker 的端到端探测后再重新评估）：
+阶段 4 在本机发起 `客户端 → edgetunnel Worker → ProxyIP → 目标` 的真实 VLESS+WebSocket 探测，和实际使用路径一致；本机只需要 IPv4 能访问 Worker，ProxyIP 的 IPv6 落地由 Worker 侧完成。`PROXYIP_PROBE_ONLY=1` 会写 `docs/probe_local.json`（`method=worker_e2e`），文件新鲜且目标、IPv6 开关与当前 CI 一致时默认参与排序。
 
 - RTT 按 `PROXYIP_LOCAL_PROBE_WEIGHT` 加权合并；抖动取两边更差的那个。
 - 本地探测补不上 CI 侧的握手时，用本地结果顶上，采样缺口按两边较大值算。
-- 吞吐按 `PROXYIP_THROUGHPUT_CI_WEIGHT`（CI）与 `PROXYIP_LOCAL_THROUGHPUT_WEIGHT`（本地）加权。
-- 文件超过 `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` 就整份丢弃，过期数据不会污染排序。
+- 吞吐按 `PROXYIP_THROUGHPUT_CI_WEIGHT`（CI）与 `PROXYIP_LOCAL_THROUGHPUT_WEIGHT`（本地）加权；阶段 4 吞吐走同一 Worker E2E 路径，默认只对前 `PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N` 个候选下载 `PROXYIP_LOCAL_E2E_THROUGHPUT_BYTES`。
+- 文件超过 `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` 就整份丢弃；没有 `method=worker_e2e` 的旧直连文件、目标不一致或 IPv6 开关不一致的文件都会被忽略。
+- 本地 E2E 需要 `EDT_HOST` 和有效的 `EDT_UUID`（只通过环境变量或本地密钥配置，不要写进仓库）。`PROXYIP_LOCAL_PROBE_ENABLED` 默认开启，置 `0` 可暂时关闭叠加。
+- 本地产出文件要提交到仓库后 CI 才能使用：CI 的 `git add` 白名单没有它，不会覆盖，但需要本地 `git add docs/probe_local.json && git commit && git push`。
 
 ```bash
-# 仅生成诊断文件，不参与默认排序
+# 阶段 4：经 Worker 的本地端到端探测（需要 EDT_HOST / EDT_UUID 已在本机环境变量中）
 export PROXYIP_PROBE_ONLY=1
+export EDT_HOST="<edgetunnel Worker 域名>"
+export EDT_UUID="<edgetunnel UUID>"
 python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state / history / ip_history
-
-# 临时恢复旧的本机叠加（不推荐）
-export PROXYIP_LOCAL_PROBE_ENABLED=1
 ```
-
-`docs/probe_local.json` 默认不会被 CI 采用；CI 的 `git add` 列表里没有它，不会被覆盖。
 
 ## 主 IP 与 failover
 
@@ -331,11 +330,18 @@ export PROXYIP_LOCAL_PROBE_ENABLED=1
 | `PROXYIP_THROUGHPUT_MIN_MBPS` | `1.0` | 当前主 IP 的最低吞吐门槛，单位 MB/s |
 | `PROXYIP_THROUGHPUT_MAX_AGE_HOURS` | `72` | 历史吞吐多久后不再兜底 |
 | `PROXYIP_THROUGHPUT_CI_WEIGHT` | `0.4` | 吞吐合并时 CI 实测的权重 |
-| `PROXYIP_PROBE_ONLY` | `0` | 置 `1` 只在本机探测，产出诊断用的 `docs/probe_local.json` |
-| `PROXYIP_LOCAL_PROBE_ENABLED` | `0` | 置 `1` 才启用旧的本机探测叠加；默认停用 |
-| `PROXYIP_LOCAL_PROBE_WEIGHT` | `0.6` | 启用本机叠加时 RTT 合并权重 |
-| `PROXYIP_LOCAL_THROUGHPUT_WEIGHT` | `0.6` | 启用本机叠加时吞吐合并权重 |
-| `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` | `168` | 启用本机叠加时，`docs/probe_local.json` 超过多少小时就不再采信 |
+| `PROXYIP_IPV6_ENABLED` | `false`（关闭） | 落地地址族开关。关闭：要求 `supports_ipv4=true`；打开：要求 `supports_ipv6=true`（IPv6 落地），并使用 IPv6 出口作为风险/地区来源。入口地址仍来自现有 IPv4 源 |
+| `PROXYIP_PROBE_ONLY` | `0` | 置 `1` 只在本机跑经 edgetunnel Worker 的端到端阶段 4 探测，产出 `docs/probe_local.json`；需要 `EDT_HOST`/`EDT_UUID` |
+| `PROXYIP_LOCAL_PROBE_ENABLED` | `true`（开启） | 阶段 4 叠加开关；置 `0` 关闭。只接受 `method=worker_e2e` 且目标/IPv6 开关匹配的新鲜文件 |
+| `PROXYIP_LOCAL_PROBE_WEIGHT` | `0.6` | 阶段 4 RTT 合并权重 |
+| `PROXYIP_LOCAL_THROUGHPUT_WEIGHT` | `0.6` | 阶段 4 吞吐合并权重 |
+| `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` | `168` | `docs/probe_local.json` 超过多少小时就不再采信 |
+| `PROXYIP_LOCAL_E2E_SAMPLES` | `2` | 阶段 4 每个候选的 Worker E2E 采样次数 |
+| `PROXYIP_LOCAL_E2E_WORKERS` | 同 `EDT_WORKERS`（8） | 阶段 4 并发数 |
+| `PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N` | `10` | 阶段 4 做 E2E 吞吐的候选数，`0` 关闭 |
+| `PROXYIP_LOCAL_E2E_THROUGHPUT_BYTES` | `2097152` | 阶段 4 E2E 下载字节数 |
+| `PROXYIP_LOCAL_E2E_THROUGHPUT_TIMEOUT` | `12` | 阶段 4 E2E 吞吐超时，秒 |
+| `PROXYIP_E2E_DOWNLOAD_TARGET` | `speed.cloudflare.com` | 阶段 4 E2E 吞吐目标，必须是 CF 托管站点 |
 
 ## 本地运行
 
@@ -349,8 +355,11 @@ python3 -m unittest discover -s tests
 node --check worker.js
 npm ci --ignore-scripts && npx --no-install wrangler deploy --dry-run   # 按锁定版本打包 Worker，不上传
 
-# 阶段 4 诊断探测（默认不参与排序），只写 docs/probe_local.json
+# 阶段 4 经 Worker 的本地端到端探测；需要 EDT_HOST / EDT_UUID，只写 docs/probe_local.json
+export EDT_HOST="<edgetunnel Worker 域名>"
+export EDT_UUID="<edgetunnel UUID>"
 PROXYIP_PROBE_ONLY=1 python3 build_dataset.py
+git add docs/probe_local.json && git commit -m "Refresh local E2E probe" && git push
 
 # 完整流程：会改线上 KV / DNS / Worker，没有明确需要不要跑
 export CLOUDFLARE_ACCOUNT_ID="<Cloudflare Account ID>"
@@ -360,14 +369,14 @@ export PROXYIP_HMAC_SECRET="<HMAC Secret>"
 npm ci --ignore-scripts && python3 scripts/auto_update.py
 ```
 
-阶段 4 本机叠加默认停用，`docs/probe_local.json` 当前只作诊断用途，不会影响排序；等探测改成经 Worker 的端到端路径后再重新启用。
+阶段 4 已改为经 edgetunnel Worker 的真实端到端探测，本机 IPv4 即可验证 IPv6 落地（真正连 IPv6 的是 Worker）；有匹配的新鲜 `worker_e2e` 数据时默认叠加，提交 `docs/probe_local.json` 后 CI 会采用。
 
 ## 已知限制
 
 - **检测单点**：虽然配置了两个接口，目前实际只有 `check.proxyip.cmliussss.net` 能用。上游正在拆分页面与 API，这个域名也可能改成 Snippets；那时需要换接口，或在自己的 Cloudflare 账号部署 CF-Workers-CheckProxyIP 当专用检测接口，再通过 `CHECK_APIS` 指过去。
 - **上游证书校验**：上游 2026-10-29 起校验 TLS 叶证书主机名，反代证书的候选会被判失败，有效数比 10 月少了一些。
-- **IPv6 出口被丢弃**：`ipv6_only` 代理通常也能当 ProxyIP 用，但目前不收。
-- **测速视角**：RTT 和吞吐是从 GitHub 美国 runner 直连 ProxyIP 测的；本机阶段 4 也是 `本机 → ProxyIP` 直连，同样绕过了 Worker→ProxyIP 这一跳。两者都不完全等同 edgetunnel 的实际路径；阶段 4 因此默认停用，待改成经 Worker 的端到端探测。
+- **IPv6 开关**：`PROXYIP_IPV6_ENABLED=1` 才筛选 IPv6 落地（`supports_ipv6=true`）；关闭时仍按 IPv4 落地筛选。当前候选入口仍来自 IPv4 源，IPv6 入口地址族不在开关范围内。
+- **测速视角**：阶段 1/3 的 RTT 和吞吐是从 GitHub 美国 runner 直连 ProxyIP 测的；阶段 4 经 Worker 的 E2E 叠加测的是本机真实入口路径，但依赖本机 `EDT_HOST`/`EDT_UUID`，且文件需要提交后 CI 才能看到。两者不完全等价，阶段 4 是权重叠加而不是硬门槛。
 - **主 IP 不择优**：见上文 failover。
 - **调度延迟**：见上文自动化。
 - **每轮都部署**：`wrangler deploy` 无条件执行。
@@ -452,7 +461,7 @@ A request to the Cloudflare API (/accounts) failed. Invalid access token [code: 
 | `tests/` | 排序、历史、failover、候选预算、ASN、Worker 认证、检测接口故障转移与重试预算的单元测试 |
 | `allowlist.txt` / `denylist.txt` | 手动候选（可选） |
 | `docs/` | 每轮的数据快照，由脚本生成，**不要手改** |
-| `docs/probe_local.json` | 本机直连探测诊断结果；默认不参与排序，CI 不覆盖 |
+| `docs/probe_local.json` | 阶段 4 经 Worker 的本地 E2E 叠加数据（`method=worker_e2e`）；匹配且新鲜时默认参与排序，CI 不覆盖 |
 | `docs/operations.md` | 运维说明 |
 | `docs/archive/` | 2026-06 审计与计划，只作历史参考 |
 | `AGENTS.md` | 维护约定和线上操作禁令 |

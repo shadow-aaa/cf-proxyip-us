@@ -13,7 +13,7 @@ GitHub Actions workflow：
 触发方式：
 
 - 定时：`*/30 * * * *`，每 30 分钟一次（UTC）。
-- 手动：Actions 页面执行 `ProxyIP Auto Update`。SG 是否写入 DNS 由 `PROXYIP_DNS_INCLUDE_SG`（仓库变量，默认关闭）控制；手动运行时可用 `include_sg` 输入临时覆盖。
+- 手动：Actions 页面执行 `ProxyIP Auto Update`。SG 是否写入 DNS 由 `PROXYIP_DNS_INCLUDE_SG`（仓库变量，默认关闭）控制，手动运行时可用 `include_sg` 输入临时覆盖；IPv6 落地筛选由 `PROXYIP_IPV6_ENABLED`（仓库变量，默认关闭）控制，手动运行时可用 `ipv6` 输入临时覆盖。
 
 主要步骤：
 
@@ -21,7 +21,7 @@ GitHub Actions workflow：
 2. 安装 Node 24、Python 3.12。
 3. `npm ci` 按 `package-lock.json` 安装 wrangler（要求 Node ≥ 22.12）。
 4. Python / Worker 语法检查。
-5. `build_dataset.py` 生成 ProxyIP 数据（四阶段探测排序；阶段 4 本机叠加默认停用，见 README「排序与测速：四个阶段」）。
+5. `build_dataset.py` 生成 ProxyIP 数据（四阶段探测排序；阶段 4 为经 edgetunnel Worker 的本地端到端叠加，存在有效 `docs/probe_local.json` 时默认启用，见 README「排序与测速：四个阶段」）。
 6. 校验 `docs/` 输出。
 7. 运行单元测试。
 8. 执行 `scripts/auto_update.py`（job env 带 `PROXYIP_SKIP_GENERATE=1`，跳过第 5 步已做过的生成）。

@@ -83,7 +83,8 @@ jobs:
           # 目标地区/记录名/SG 开关来自 job env；EDT_* 与 CHECK_APIS 在这里只传给生成步骤。
           EDT_HOST="$EDT_HOST_VALUE" EDT_UUID="$EDT_UUID_VALUE" EDT_TARGET="urlimage.cc" EDT_WORKERS="8" EDT_TIMEOUT="12" PROXYIP_E2E_REQUIRED="1" CHECK_APIS="$CHECK_APIS_VALUE" python3 build_dataset.py
           python3 scripts/validate_outputs.py
-          python3 -m unittest discover -s tests
+          # 单测固定跑默认 IPv4 落地；IPv6 分支由测试内部显式 patch，避免 job 开关影响单测。
+          PROXYIP_IPV6_ENABLED=0 python3 -m unittest discover -s tests
 
       - name: Deploy Worker and set Worker secret
         env:

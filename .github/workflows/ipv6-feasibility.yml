@@ -47,4 +47,9 @@ jobs:
         run: |
           python3 build_dataset.py
           python3 scripts/validate_outputs.py
-          python3 -m unittest discover -s tests
+
+      - name: Run unit tests in default IPv4 mode
+        env:
+          PROXYIP_IPV6_ENABLED: "0"
+          PYTHONIOENCODING: utf-8
+        run: python3 -m unittest discover -s tests

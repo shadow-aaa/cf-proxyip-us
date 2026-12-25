@@ -6,7 +6,7 @@
 
 核心目标：
 
-- 自动收集、检测、排序 SG/DE/US 方向 ProxyIP 候选。
+- 自动收集、检测、排序 SG/DE/US 方向 ProxyIP 候选；`PROXYIP_IPV6_ENABLED` 默认关闭，打开时按 IPv6 落地（`supports_ipv6=true`）筛选。
 - 保持 1 个 DE/US 稳定当前主 IP，并按国家各选 1 个代表 IP。
 - 当前主 IP 健康时不频繁切换。
 - 当前主 IP 失效后在 DE/US 候选池中从备用池 failover；SG 始终选出来，但不作为主 IP。
@@ -26,7 +26,7 @@
 - 不要把 Cloudflare API Token、GitHub Token、HMAC Secret 写入仓库、日志、README 或记忆。
 - README 示例中只能使用 `<Cloudflare API Token>`、`<HMAC Secret>` 等占位符。
 - `docs/full.json`、`docs/ip_history.json`、`docs/state.json` 是数据产物，由脚本生成；改动只应来自脚本，不要手改。
-- `docs/probe_local.json` 默认只作本机诊断，不参与排序；CI 的 `git add` 白名单里没有它，不要把它加进白名单覆盖。
+- `docs/probe_local.json` 是阶段 4 经 edgetunnel Worker 的端到端叠加数据（`method=worker_e2e`）；文件新鲜、target 与 `PROXYIP_IPV6_ENABLED` 匹配时默认参与排序。CI 的 `git add` 白名单里没有它（不会被覆盖），需要本地提交后 CI 才能看到；旧的 `site=local` 直连文件必须继续忽略。
 - 根目录 `result.json` 是中间产物，已 gitignore，不要提交。
 
 ## 排序管线（四阶段）
@@ -36,7 +36,7 @@
 1. 本地 RTT 与抖动：本机 `PROXYIP_PROBE_SAMPLES` 次 TCP+TLS 采样，P50 作 `latency_ms`，max-min 作 `rtt_jitter_ms`。
 2. 滚动稳定性历史：读 `docs/ip_history.json` 的 7 天成功率与 `PROXYIP_HISTORY_LAT_WINDOW` 次历史均值。
 3. 两级筛选与真实吞吐：廉价 RTT 筛出 `PROXYIP_THROUGHPUT_TOP_N` + 当前主 IP，经 ProxyIP 下载 10MB 测 MB/s。
-4. 本地探测叠加（默认停用）：`PROXYIP_LOCAL_PROBE_ENABLED=1` 时才读取 `docs/probe_local.json` 并按权重并入前三项。默认停用是因为本机直连探测不经过 Worker，不能代表 Worker→ProxyIP 的生产路径。
+4. 经 Worker 的本地端到端探测叠加（默认启用）：`PROXYIP_LOCAL_PROBE_ENABLED` 默认开启，读取新鲜的 `docs/probe_local.json`（`method=worker_e2e`，target 和 IPv6 开关匹配）并按权重并入前三项。探测路径是 `客户端 → edgetunnel Worker → ProxyIP → 目标`；本机只需要 IPv4 访问 Worker，IPv6 落地由 Worker 侧完成。
 
 先过质量门槛（bot score、地区、P50、抖动、有效样本数、7 天成功率、`stability.gate_ok`），再按有效延迟升序。吞吐只进有效延迟与当前主 IP 门槛，不进质量门槛。
 
@@ -45,7 +45,7 @@
 - KV 同步：`scripts/sync_kv.py` 通过 Cloudflare REST API 写入 KV。
 - DNS 同步：`scripts/sync_dns.py` 通过 Cloudflare REST API 同步 DNS-only A 记录；`docs/dns-records.json` 为 DE、US，外加开关 `PROXYIP_DNS_INCLUDE_SG=true` 时的 SG，共 2~3 条。
 - Worker 部署：`wrangler deploy`。
-- GitHub Actions：`.github/workflows/proxyip-auto-update.yml`，cron `*/30 * * * *` UTC，job 超时 45 分钟；部署目标 `PROXYIP_TARGET_COUNTRIES=SG,DE,US`、`PROXYIP_PREFERRED_COLOS=SIN,FRA,IAD`；SG DNS 开关来自手动输入 `include_sg`、仓库变量 `PROXYIP_DNS_INCLUDE_SG`，默认关闭。job env 带 `PROXYIP_SKIP_GENERATE=1` 用于最后同步步骤。
+- GitHub Actions：`.github/workflows/proxyip-auto-update.yml`，cron `*/30 * * * *` UTC，job 超时 45 分钟；部署目标 `PROXYIP_TARGET_COUNTRIES=SG,DE,US`、`PROXYIP_PREFERRED_COLOS=SIN,FRA,IAD`；SG DNS 开关来自手动输入 `include_sg`、仓库变量 `PROXYIP_DNS_INCLUDE_SG`，默认关闭；IPv6 落地开关来自手动输入 `ipv6`、仓库变量 `PROXYIP_IPV6_ENABLED`，默认关闭。job env 带 `PROXYIP_SKIP_GENERATE=1` 用于最后同步步骤。
 
 KV 同步不再使用 `wrangler kv key put`，避免 CI 中 Wrangler 额外请求 `/memberships`、`/accounts` 时因 token 权限组合导致认证失败。排障见 README「排障指南」。
 
