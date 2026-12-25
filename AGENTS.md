@@ -36,7 +36,7 @@
 1. 本地 RTT 与抖动：本机 `PROXYIP_PROBE_SAMPLES` 次 TCP+TLS 采样，P50 作 `latency_ms`，max-min 作 `rtt_jitter_ms`。
 2. 滚动稳定性历史：读 `docs/ip_history.json` 的 7 天成功率与 `PROXYIP_HISTORY_LAT_WINDOW` 次历史均值。
 3. 两级筛选与真实吞吐：廉价 RTT 筛出 `PROXYIP_THROUGHPUT_TOP_N` + 当前主 IP，经 ProxyIP 下载 10MB 测 MB/s。
-4. 经 Worker 的本地端到端探测叠加（默认启用）：`PROXYIP_LOCAL_PROBE_ENABLED` 默认开启，读取新鲜的 `docs/probe_local.json`（`method=worker_e2e`，target 和 IPv6 开关匹配）并按权重并入前三项。探测路径是 `客户端 → edgetunnel Worker → ProxyIP → 目标`；本机只需要 IPv4 访问 Worker，IPv6 落地由 Worker 侧完成。
+4. 经 Worker 的本地端到端探测叠加（默认启用）：`PROXYIP_LOCAL_PROBE_ENABLED` 默认开启，读取新鲜的 `docs/probe_local.json`（`method=worker_e2e`，target 和 IPv6 开关匹配）并按权重并入前三项。探测路径是 `客户端 → edgetunnel Worker → ProxyIP → 目标`；本机只需要 IPv4 访问 Worker，IPv6 落地由 Worker 侧完成。阶段 4 吞吐默认关闭（`PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N=0`），当前稳定可用的是 E2E RTT。
 
 先过质量门槛（bot score、地区、P50、抖动、有效样本数、7 天成功率、`stability.gate_ok`），再按有效延迟升序。吞吐只进有效延迟与当前主 IP 门槛，不进质量门槛。
 
