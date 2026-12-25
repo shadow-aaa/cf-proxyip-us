@@ -13,7 +13,7 @@ on:
       ipv6:
         description: "本次手动运行是否按 IPv6 落地筛选（true/false）；留空使用仓库变量 PROXYIP_IPV6_ENABLED"
         required: false
-        default: ""
+        default: "false"
 
 concurrency:
   group: proxyip-auto-update
