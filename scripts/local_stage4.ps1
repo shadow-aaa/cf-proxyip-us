@@ -142,10 +142,16 @@ if ($DryRun) {
 }
 Write-Host 'running Worker E2E probe (no state/history/DNS changes) ...'
 
-$pyArgs = @() + $pyPre + @('build_dataset.py')
-& $pyExe @pyArgs
-if ($LASTEXITCODE -ne 0) {
-    throw "stage 4 probe failed with exit code $LASTEXITCODE"
+Push-Location -LiteralPath $Repo
+try {
+    $pyArgs = @() + $pyPre + @('build_dataset.py')
+    & $pyExe @pyArgs
+    $probeExit = $LASTEXITCODE
+} finally {
+    Pop-Location
+}
+if ($probeExit -ne 0) {
+    throw "stage 4 probe failed with exit code $probeExit"
 }
 
 $probePath = Join-Path $Repo 'docs\probe_local.json'
