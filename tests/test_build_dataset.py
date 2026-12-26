@@ -159,15 +159,38 @@ class ProbeTest(unittest.TestCase):
         self.assertIsNone(probe["rtt_p50_ms"])
         self.assertEqual(probe["rtt_samples"], 0)
 
-    def test_apply_probe_replaces_third_party_latency(self) -> None:
-        item = {"ip": "1.2.3.4", "latency_ms": 640, "probe_results": {"ipv4": {"connect_ms": 5, "tls_ms": 9}}}
+    def test_worker_side_latency_sums_checker_fields(self) -> None:
+        with mock.patch.object(build_dataset, "IPV6_ENABLED", False):
+            item = {"probe_results": {"ipv4": {"ok": True, "connect_ms": 5, "tls_ms": 9, "http_ms": 30}}}
+            self.assertEqual(build_dataset.worker_side_latency_ms(item), 44)
+            self.assertIsNone(build_dataset.worker_side_latency_ms(
+                {"probe_results": {"ipv4": {"ok": False, "connect_ms": 5}}}
+            ))
+            self.assertIsNone(build_dataset.worker_side_latency_ms({}))
+
+    def test_apply_probe_uses_worker_side_latency_over_runner_p50(self) -> None:
+        item = {
+            "ip": "1.2.3.4",
+            "latency_ms": 640,
+            "probe_results": {"ipv4": {"connect_ms": 5, "tls_ms": 9, "http_ms": 20}},
+        }
         build_dataset.apply_probe(item, {"rtt_p50_ms": 130, "rtt_jitter_ms": 40, "rtt_samples": 3, "rtt_ok": True})
 
-        self.assertEqual(item["latency_ms"], 130)
+        self.assertEqual(item["latency_ms"], 34)
+        self.assertEqual(item["worker_latency_ms"], 34)
+        self.assertEqual(item["rtt_p50_ms"], 130)
         self.assertEqual(item["api_latency_ms"], 640)
         self.assertEqual(item["api_connect_ms"], 5)
         self.assertEqual(item["api_tls_ms"], 9)
+        self.assertEqual(item["api_http_ms"], 20)
         self.assertTrue(item["probe_attempted"])
+
+    def test_apply_probe_falls_back_to_runner_p50_without_worker_timings(self) -> None:
+        item = {"ip": "1.2.3.4", "latency_ms": 640, "probe_results": {"ipv4": {"exit": {}}}}
+        build_dataset.apply_probe(item, {"rtt_p50_ms": 130, "rtt_jitter_ms": 40, "rtt_samples": 3, "rtt_ok": True})
+
+        self.assertEqual(item["latency_ms"], 130)
+        self.assertNotIn("worker_latency_ms", item)
 
 
 class GateThenSpeedTest(unittest.TestCase):
@@ -179,6 +202,21 @@ class GateThenSpeedTest(unittest.TestCase):
         self.assertTrue(build_dataset.passes_quality_gate(slow))
         self.assertLess(build_dataset.rank_key(fast), build_dataset.rank_key(slow))
         self.assertGreater(build_dataset.stable_score(fast), build_dataset.stable_score(slow))
+
+    def test_worker_side_latency_drives_effective_latency_before_runner_rtt(self) -> None:
+        worker_fast = make_item("10.0.0.1", latency=1500)
+        worker_fast["latency_ms"] = 80
+        worker_fast["worker_latency_ms"] = 80
+        build_dataset.score_item(worker_fast)
+
+        runner_fast = make_item("10.0.0.2", latency=100)
+        runner_fast["latency_ms"] = 400
+        runner_fast["worker_latency_ms"] = 400
+        build_dataset.score_item(runner_fast)
+
+        self.assertLess(build_dataset.effective_latency_ms(worker_fast),
+                        build_dataset.effective_latency_ms(runner_fast))
+        self.assertLess(build_dataset.rank_key(worker_fast), build_dataset.rank_key(runner_fast))
 
     def test_low_bot_score_is_gated_out(self) -> None:
         good = make_item("10.0.0.1", bot_score=90, latency=400)

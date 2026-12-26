@@ -26,19 +26,20 @@
 - 不要把 Cloudflare API Token、GitHub Token、HMAC Secret 写入仓库、日志、README 或记忆。
 - README 示例中只能使用 `<Cloudflare API Token>`、`<HMAC Secret>` 等占位符。
 - `docs/full.json`、`docs/ip_history.json`、`docs/state.json` 是数据产物，由脚本生成；改动只应来自脚本，不要手改。
-- `docs/probe_local.json` 是阶段 4 经 edgetunnel Worker 的端到端叠加数据（`method=worker_e2e`）；文件新鲜、`target`、下载目标/路径与 `PROXYIP_IPV6_ENABLED` 匹配时默认参与排序。CI 的 `git add` 白名单里没有它（不会被覆盖），需要本地提交后 CI 才能看到；旧的 `site=local` 直连文件必须继续忽略。
+- `docs/probe_local.json` 是旧的本机阶段 4 数据（`method=worker_e2e`）；`PROXYIP_LOCAL_PROBE_ENABLED` 默认 `0`，CI 也显式 `0`，因此它不再参与排序，仅保留作可选人工诊断。CI 的 `git add` 白名单里没有它（不会被覆盖）；旧的 `site=local` 直连文件必须继续忽略。
 - 根目录 `result.json` 是中间产物，已 gitignore，不要提交。
 
-## 排序管线（四阶段）
+## 排序管线（Worker 侧为主）
 
-`build_dataset.py` 每次运行按四阶段产出排序，细节见 README「排序与测速：四个阶段」：
+`build_dataset.py` 每次运行产出排序，细节见 README「排序与测速：Worker 侧为主」：
 
-1. 本地 RTT 与抖动：本机 `PROXYIP_PROBE_SAMPLES` 次 TCP+TLS 采样，P50 作 `latency_ms`，max-min 作 `rtt_jitter_ms`。
-2. 滚动稳定性历史：读 `docs/ip_history.json` 的 7 天成功率与 `PROXYIP_HISTORY_LAT_WINDOW` 次历史均值。
-3. 两级筛选与真实吞吐：廉价 RTT 筛出 `PROXYIP_THROUGHPUT_TOP_N` + 当前主 IP，经 ProxyIP 下载 10MB 测 MB/s。
-4. 经 Worker 的本地端到端探测叠加（默认启用）：`PROXYIP_LOCAL_PROBE_ENABLED` 默认开启，读取新鲜的 `docs/probe_local.json`（`method=worker_e2e`，target 和 IPv6 开关匹配）并按权重并入前三项。探测路径是 `客户端 → edgetunnel Worker → ProxyIP → 目标`；本机只需要 IPv4 访问 Worker，IPv6 落地由 Worker 侧完成。阶段 4 吞吐默认开启（`PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N=30`，10 MiB），默认目标为 Cloudflare CDN 的 `cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.20.1/ort-wasm-simd-threaded.wasm`；`speed.cloudflare.com/__down` 经 Worker 会超时，不要用。Windows 本地用 `scripts/local_stage4.ps1`；需要经 Clash 时传 `-Socks5 host:port`（对应 `PROXYIP_LOCAL_SOCKS5`），不传则直连 Worker。
+1. Worker 侧检查延迟（主）：对 `sgde-check` 返回的 `probe_results.<landing_family>.connect_ms + tls_ms + http_ms` 求和写入 `worker_latency_ms`，作为有效延迟的主项；它测的是 Cloudflare Worker → ProxyIP → 目标，不含本机 edtIP 入口。
+2. CI TCP+TLS 与抖动：GitHub runner 做 `PROXYIP_PROBE_SAMPLES` 次 TCP+TLS 采样，保留 `rtt_p50_ms`、`rtt_jitter_ms`，用于抖动、采样数和历史稳定性；Worker 侧 timing 缺失时才回退到该 P50 作为延迟。
+3. 滚动稳定性历史：读 `docs/ip_history.json` 的 7 天成功率与历史均值，作为稳定性惩罚。
+4. 两级筛选与 CI 吞吐：按有效延迟筛出 `PROXYIP_THROUGHPUT_TOP_N` + 当前主 IP，经 ProxyIP 下载 10MB 测 MB/s；吞吐来自固定 GitHub runner，不受本机 edtIP 影响。
+5. 本机阶段 4（默认关闭）：`PROXYIP_LOCAL_PROBE_ENABLED` 默认 `0`，CI 也显式设 `0`；`docs/probe_local.json` 不再参与排序，只保留作可选人工诊断。原因是它测的是 `本机 → 当前 edtIP → Worker → ProxyIP → 目标`，包含会变化的入口和单个 Worker colo。Windows 本地脚本 `scripts/local_stage4.ps1` 仍可用：需要经 Clash 时传 `-Socks5 host:port`（对应 `PROXYIP_LOCAL_SOCKS5`），不传则直连 Worker。
 
-先过质量门槛（bot score、地区、P50、抖动、有效样本数、7 天成功率、`stability.gate_ok`），再按有效延迟升序。吞吐只进有效延迟与当前主 IP 门槛，不进质量门槛。
+先过质量门槛（bot score、地区、延迟、抖动、有效样本数、7 天成功率、`stability.gate_ok`），再按有效延迟升序。吞吐只进有效延迟与当前主 IP 门槛，不进质量门槛。
 
 ## 当前实际同步方式
 
@@ -53,7 +54,7 @@ KV 同步不再使用 `wrangler kv key put`，避免 CI 中 Wrangler 额外请�
 
 | 文件 | 作用 |
 |---|---|
-| `build_dataset.py` | 候选收集、验证、四阶段探测排序、failover、生成 `docs/` 输出 |
+| `build_dataset.py` | 候选收集、验证、Worker 侧延迟/吞吐排序、failover、生成 `docs/` 输出 |
 | `worker.js` | Worker 路由、认证、API、KV 读取、公开状态页 |
 | `scripts/auto_update.py` | CI 端到端自动流程：同步、部署、线上验证、审计、提交 |
 | `scripts/sync_kv.py` | 使用 Cloudflare REST API 同步 KV |

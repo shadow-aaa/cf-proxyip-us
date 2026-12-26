@@ -8,7 +8,7 @@
 
 > 本文只写机制和默认值，不写死当前 IP、候选数量或延迟。实时数据看 `/health`、`docs/` 或 Actions 日志。
 
-**目录**：[快速使用](#快速使用) · [接口](#接口) · [认证](#认证) · [工作原理](#工作原理) · [候选来源](#候选来源) · [候选预算](#候选预算) · [验证](#验证) · [排序](#排序与测速四个阶段) · [主-ip-与-failover](#主-ip-与-failover) · [自动化与部署](#自动化与部署) · [配置](#配置) · [本地运行](#本地运行) · [已知限制](#已知限制) · [排障](#排障指南) · [仓库结构](#仓库结构)
+**目录**：[快速使用](#快速使用) · [接口](#接口) · [认证](#认证) · [工作原理](#工作原理) · [候选来源](#候选来源) · [候选预算](#候选预算) · [验证](#验证) · [排序](#排序与测速worker-侧为主) · [主-ip-与-failover](#主-ip-与-failover) · [自动化与部署](#自动化与部署) · [配置](#配置) · [本地运行](#本地运行) · [已知限制](#已知限制) · [排障](#排障指南) · [仓库结构](#仓库结构)
 
 ## 快速使用
 
@@ -80,7 +80,7 @@ GitHub Actions（cron `*/30 * * * *` UTC，也可手动触发；SG 的 DNS 开�
  │   │              PROXYIP_IPV6_ENABLED 默认关闭（要求 supports_ipv4）；打开时要求 supports_ipv6（IPv6 落地）
  │   │              接口自身故障的 IP 退避后低并发重测一轮；无有效 IP 且接口故障 ≥90% 时直接退出、不发布
  │   ├─ ③b 1034 限制 所有目标地区候选（SG/DE/US）经 edgetunnel Worker 做端到端访问；返回 1034、超时、握手失败等直接排除
- │   ├─ ④ 测速排序  本机 TCP+TLS RTT → 7 天稳定性 → 前 30 个下载 10MB 测吞吐 → 阶段 4 经 Worker 端到端叠加（有新鲜数据时）
+ │   ├─ ④ 测速排序  sgde-check Worker 侧延迟 → 7 天稳定性 → 前 30 个 CI 下载 10MB 测吞吐（本机阶段 4 默认关闭）
  │   ├─ ⑤ 过滤      只留目标国家（本 fork SG/DE/US），同一 ASN 最多 10 个（主 IP 永远保留）
  │   ├─ ⑥ 选主      主 IP 只在 DE/US 中选且健康就保留；主 IP 被 1034 限制排除时立即 failover，其他连续失败才 failover
  │   └─ ⑦ 输出      docs/*.txt / *.json、ip_history.json
@@ -141,20 +141,21 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 - IPv6 模式的 cmliu 结果没有 `direct_https` 兜底：直连 HTTPS 只能证明 IPv4，不能证明 IPv6 落地；接口故障时这类候选不会被当作有效候选。
 - 接口依次尝试，遇到第一个**不是接口故障**的结果就停；用这个最终结果判断：`success=false` 且错误文本含 `timeout` 或 `urlopen` 时，退回直连 HTTPS 探测（`direct_https`）。响应体读取阶段的连接重置等不含这两个词的错误不会回退。这类结果标记 `fallback_unverified`、加 200000 排序惩罚、不能成为健康主 IP，在 7 天成功率里按**失败**计（所以接口长时间故障会拉低历史成功率）。
 
-## 排序与测速：四个阶段
+## 排序与测速：Worker 侧为主
 
-排序先过质量门槛，再按有效延迟升序。门槛内 bot score 不再加分，只在速度完全相同时做并列参考。四个阶段各提供排序需要的一项输入：
+排序先过质量门槛，再按有效延迟升序。门槛内 bot score 不再加分，只在速度完全相同时做并列参考。主延迟来自 `sgde-check` 的 Worker 侧探测（`connect_ms + tls_ms + http_ms`）；CI RTT、历史稳定性和吞吐提供抖动、样本、稳定性和容量约束；本机阶段 4 默认关闭：
 
-| 阶段 | 提供的输入 | 覆盖范围 | 代价 |
+| 输入 | 提供什么 | 覆盖范围 | 代价 |
 |---|---|---|---|
-| 1 | 本地 RTT 与抖动 | 全部通过验证的候选 | 低，只握手不传数据 |
-| 2 | 7 天成功率与历史平均延迟 | 已被巡检过的 IP | 免费，读 `docs/ip_history.json` |
-| 3 | 真实下载吞吐 | 阶段 1 筛出的 Top N + 当前主 IP | 高，每个 IP 下载 10MB |
-| 4 | 经 Worker 的本机端到端数据 | 可选；有新鲜 `worker_e2e` 文件时默认叠加 | 由本机承担 |
+| Worker 侧检查 | `connect_ms + tls_ms + http_ms` 之和，作为主延迟 | 全部通过验证的候选 | 已包含在 cmliu 检测调用里 |
+| 1 CI 本地 RTT 与抖动 | CI runner 的 TCP/TLS P50 和 max-min | 全部通过验证的候选 | 低，只握手不传数据 |
+| 2 7 天成功率与历史平均延迟 | 滚动稳定性 | 已被巡检过的 IP | 免费，读 `docs/ip_history.json` |
+| 3 真实下载吞吐 | CI runner 直连 ProxyIP 的 MB/s | 按当前排序取 Top N + 当前主 IP | 高，每个 IP 下载 10MB |
+| 4 本机端到端（默认关闭） | 可选人工诊断 | 显式开启且文件匹配 | 由本机承担 |
 
-### 阶段 1：本地 RTT 与抖动
+### 阶段 1：CI 本地 RTT 与抖动
 
-本机对每个通过验证的候选做 `PROXYIP_PROBE_SAMPLES` 次 TCP + TLS 握手采样，取 P50 作为 `latency_ms`，取 max - min 作为 `rtt_jitter_ms`。这是不依赖第三方测速 API 的真实首跳成本；第三方检测 API 的往返时间单独保留在 `api_latency_ms`。
+CI runner 对每个通过验证的候选做 `PROXYIP_PROBE_SAMPLES` 次 TCP + TLS 握手采样，保留 `rtt_p50_ms` 和 `rtt_jitter_ms`；抖动、采样数和历史稳定性用它们。Worker 侧 timing 缺失时才用这个 P50 作为 `latency_ms` 兜底；第三方检测 API 的往返时间单独保留在 `api_latency_ms`。
 
 ### 质量门槛
 
@@ -162,7 +163,7 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 
 - bot score 低于 `PROXYIP_CURRENT_MIN_BOT_SCORE`，或命中 corporateProxy / verifiedBot
 - `direct_https` 兜底路径（未验证出口，bot score 是硬编码值）
-- P50 延迟高于 `PROXYIP_CURRENT_MAX_LATENCY_MS`
+- 延迟高于 `PROXYIP_CURRENT_MAX_LATENCY_MS`（有 Worker 侧数据时按 `connect+tls+http`，否则按 P50）
 - 抖动高于 `PROXYIP_MAX_JITTER_MS`
 - 有效样本不足 `PROXYIP_PROBE_MIN_SAMPLES` 次 —— 3 次握手失败 2 次时只剩 1 个样本，抖动会被算成 0，不单独判负的话测量失败反而会伪装成最稳定
 - 出口不在 `PROXYIP_TARGET_COUNTRIES`
@@ -172,37 +173,43 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 
 有效成功率来自 `docs/ip_history.json` 的滚动窗口。历史不足 `PROXYIP_MIN_HISTORY_CHECKS` 次时按 `PROXYIP_HISTORY_UNKNOWN_RATE` 收缩，新候选既不会白捡满分，也不会因为没历史被质量门槛直接判负。
 
-`docs/ip_history.json` 只保留 `PROXYIP_HISTORY_WINDOW` 次结果和 `PROXYIP_HISTORY_RETENTION_DAYS` 天内出现过的 IP，记录的是「验证通过且本机握手成功」，不受地区过滤和 ASN 截断影响。CI 必须把它一起提交，否则历史无法跨运行累积。吞吐另存 `mbps` / `mbps_at`，超过 `PROXYIP_THROUGHPUT_MAX_AGE_HOURS` 就不再作为历史兜底。
+`docs/ip_history.json` 只保留 `PROXYIP_HISTORY_WINDOW` 次结果和 `PROXYIP_HISTORY_RETENTION_DAYS` 天内出现过的 IP，记录的是「验证通过且 CI 握手成功」，不受地区过滤和 ASN 截断影响。CI 必须把它一起提交，否则历史无法跨运行累积。吞吐另存 `mbps` / `mbps_at`，超过 `PROXYIP_THROUGHPUT_MAX_AGE_HOURS` 就不再作为历史兜底。
 
 ### 阶段 3：两级筛选与真实吞吐
 
-候选池全部下载测速太贵，所以先用阶段 1 的廉价 RTT 筛出 Top `PROXYIP_THROUGHPUT_TOP_N`（外加当前主 IP，它无论排多少都必须测），再对这个小池子经 ProxyIP 真实下载 `speed.cloudflare.com/__down`，记录 MB/s。单看 RTT 会选出「握手快但传输慢」的 IP，所以吞吐折算成传输耗时直接进有效延迟；没测到速的按 `PROXYIP_THROUGHPUT_UNKNOWN_MS` 计，排在所有测过速的后面。实测差异通常在 0.002–3.8 MB/s 之间，吞吐因此是排序的主导项。
+候选池全部下载测速太贵，所以先按当前有效延迟（Worker 侧延迟为主）筛出 Top `PROXYIP_THROUGHPUT_TOP_N`（外加当前主 IP，它无论排多少都必须测），再对这个小池子经 ProxyIP 真实下载 `speed.cloudflare.com/__down`，记录 MB/s。单看 RTT 会选出「握手快但传输慢」的 IP，所以吞吐折算成传输耗时直接进有效延迟；没测到速的按 `PROXYIP_THROUGHPUT_UNKNOWN_MS` 计，排在所有测过速的后面。实测差异通常在 0.002–3.8 MB/s 之间，吞吐因此是排序的主导项。
 
 当前主 IP 还额外受 `PROXYIP_THROUGHPUT_MIN_MBPS` 约束：测到的吞吐低于它，连续 `PROXYIP_FAILOVER_THRESHOLD` 次就 failover。
 
 ### 有效延迟公式
 
-过门槛的按有效延迟升序排：
+排序以 `sgde-check`（cmliu CF-Workers-CheckProxyIP 的 Worker 侧检查）返回的 Worker 侧延迟为主：
 
 ```
-有效延迟 = 0.5 × 本次 P50 + 0.5 × 历史平均延迟
+Worker 侧延迟 = probe_results.<landing_family>.connect_ms + tls_ms + http_ms
+```
+
+它测的是 `sgde-check Worker → ProxyIP → 目标`，不包含本机 → Worker 的 edtIP 入口，所以 edtIP 变化不会改变这个值。过门槛的按有效延迟升序排：
+
+```
+有效延迟 = Worker 侧延迟
          + PROXYIP_JITTER_WEIGHT × 抖动
          + (1 - 有效成功率) × PROXYIP_STABILITY_PENALTY_MS
          + 采样缺口 × PROXYIP_PROBE_SAMPLE_DEFICIT_PENALTY_MS
          + PROXYIP_THROUGHPUT_WEIGHT × 传 PROXYIP_THROUGHPUT_BYTES 的耗时
 ```
 
-### 阶段 4：经 Worker 的本机端到端探测叠加
+没有 Worker 侧 timing 的候选（例如直连 HTTPS 兜底）回退到原来的 `0.5 × 本次 P50 + 0.5 × 历史平均延迟`。CI runner 的 TCP+TLS P50 仍用于抖动、采样数和历史稳定性；CI 吞吐仍由固定 GitHub runner 测，不受本机 edtIP 影响。
 
-阶段 4 在本机发起 `客户端 → edgetunnel Worker → ProxyIP → 目标` 的真实 VLESS+WebSocket 探测，和实际使用路径一致；本机只需要 IPv4 能访问 Worker，ProxyIP 的 IPv6 落地由 Worker 侧完成。`PROXYIP_PROBE_ONLY=1` 会写 `docs/probe_local.json`（`method=worker_e2e`），文件新鲜且目标、IPv6 开关与当前 CI 一致时默认参与排序。
+### 阶段 4（默认关闭）：本机端到端探测
 
-- RTT 按 `PROXYIP_LOCAL_PROBE_WEIGHT` 加权合并；抖动取两边更差的那个。
-- 本地探测补不上 CI 侧的握手时，用本地结果顶上，采样缺口按两边较大值算。
-- 阶段 4 **吞吐默认开启**（`PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N=30`，每次 10 MiB，与原设计一致）：默认使用 Cloudflare CDN 上的 `cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.20.1/ort-wasm-simd-threaded.wasm`，经 Worker/ProxyIP 实测可达（单候选 10.3 MB/s）；它按 `PROXYIP_THROUGHPUT_CI_WEIGHT` 与 `PROXYIP_LOCAL_THROUGHPUT_WEIGHT` 加权。`speed.cloudflare.com/__down` 经 Worker 仍会超时，不要用它做阶段 4 E2E 测速。目标可用 `PROXYIP_E2E_DOWNLOAD_TARGET` 与 `PROXYIP_E2E_DOWNLOAD_PATH` 覆盖，二者任一变化都会让旧 `probe_local.json` 被忽略。
-- 文件超过 `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` 就整份丢弃；没有 `method=worker_e2e` 的旧直连文件、`target` 或下载目标/路径不一致、IPv6 开关不一致的文件都会被忽略。
-- 本地 E2E 需要 `EDT_HOST` 和有效的 `EDT_UUID`（只通过环境变量或本地密钥配置，不要写进仓库）。`PROXYIP_LOCAL_PROBE_ENABLED` 默认开启，置 `0` 可暂时关闭叠加。
-- 本地产出文件要提交到仓库后 CI 才能使用：CI 的 `git add` 白名单没有它，不会覆盖。
-- 已提供 Windows 自动脚本 `scripts/local_stage4.ps1`：自动拉取 main、探测、检查输出，并在成功后提交并推送 `docs/probe_local.json`；`-NoPush` 只生成本地文件。
+`PROXYIP_LOCAL_PROBE_ENABLED` 现在默认关闭，CI 里也显式设为 `0`。原因是本机阶段四测的是 `本机 → 当前 edtIP → Worker → ProxyIP → 目标`，包含会变化的客户端入口和单个 Worker colo，不能作为 Worker 侧 ProxyIP 排序依据；它只保留作人工诊断。`docs/probe_local.json` 即使存在也会被忽略，直到显式打开开关。
+
+- 只有显式 `PROXYIP_LOCAL_PROBE_ENABLED=1` 时，阶段 4 才会按 `PROXYIP_LOCAL_PROBE_WEIGHT` 合并 RTT、抖动取两边更差者，并读取本地吞吐。
+- 本地生成文件仍用 `PROXYIP_PROBE_ONLY=1`：`PROXYIP_PROBE_ONLY=1` 会写 `docs/probe_local.json`（`method=worker_e2e`），CI 的 `git add` 白名单没有它，不会覆盖。
+- 旧文件超过 `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` 会整份丢弃；没有 `method=worker_e2e` 的旧直连文件、`target` 或下载目标/路径不一致、IPv6 开关不一致的文件都会被忽略。
+- 本地 E2E 需要 `EDT_HOST` 和有效的 `EDT_UUID`（只通过本地配置或参数，不要写进仓库）。阶段 4 吞吐默认使用 Cloudflare CDN 上的 `cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.20.1/ort-wasm-simd-threaded.wasm`（10 MiB 预算）；`speed.cloudflare.com/__down` 经 Worker 仍会超时，不要用它做阶段 4 E2E 测速。
+- 已提供 Windows 自动脚本 `scripts/local_stage4.ps1`（人工诊断/可选）：自动拉取 main、探测、检查输出，并在成功后提交并推送 `docs/probe_local.json`；`-NoPush` 只生成本地文件。不会影响当前 Worker 侧排序。
 - 脚本支持 `-Socks5 <host:port>`（或 `PROXYIP_LOCAL_SOCKS5`）经 Clash 的混合端口/SOCKS5 出站；不传则直连 Worker。目标、IPv6 开关默认跟随当前 `docs/full.json`，`-Ipv6` / `-Ipv4` 可覆盖。
 
 ```powershell
@@ -370,7 +377,7 @@ python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state 
 | `PROXYIP_IPV6_ENABLED` | `false`（关闭） | 落地地址族开关。关闭：要求 `supports_ipv4=true`；打开：要求 `supports_ipv6=true`（IPv6 落地），并使用 IPv6 出口作为风险/地区来源。入口地址仍来自现有 IPv4 源 |
 | `PROXYIP_PROBE_ONLY` | `0` | 置 `1` 只在本机跑经 edgetunnel Worker 的端到端阶段 4 探测，产出 `docs/probe_local.json`；需要 `EDT_HOST`/`EDT_UUID` |
 | `PROXYIP_LOCAL_SOCKS5` | 空（直连） | 阶段 4 可选 SOCKS5 出站，如 `127.0.0.1:7890`（Clash mixed-port）；只在本地 E2E 连接 Worker 时使用 |
-| `PROXYIP_LOCAL_PROBE_ENABLED` | `true`（开启） | 阶段 4 叠加开关；置 `0` 关闭。只接受 `method=worker_e2e` 且目标/IPv6 开关匹配的新鲜文件 |
+| `PROXYIP_LOCAL_PROBE_ENABLED` | `false`（关闭） | 阶段 4 叠加开关；默认关闭，CI 也显式置 `0`。仅手动设为 `1` 时才读取 `method=worker_e2e` 且目标/IPv6 开关匹配的新鲜 `probe_local.json` |
 | `PROXYIP_LOCAL_PROBE_WEIGHT` | `0.6` | 阶段 4 RTT 合并权重 |
 | `PROXYIP_LOCAL_THROUGHPUT_WEIGHT` | `0.6` | 阶段 4 吞吐合并权重 |
 | `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` | `168` | `docs/probe_local.json` 超过多少小时就不再采信 |
@@ -394,7 +401,7 @@ python3 -m unittest discover -s tests
 node --check worker.js
 npm ci --ignore-scripts && npx --no-install wrangler deploy --dry-run   # 按锁定版本打包 Worker，不上传
 
-# 阶段 4 经 Worker 的本地端到端探测；Windows 推荐用自动脚本（见「阶段 4」）
+# 可选：阶段 4 经 Worker 的本地端到端探测（默认不参与排序，仅人工诊断）
 powershell -ExecutionPolicy Bypass -File .\scripts\local_stage4.ps1 -Socks5 127.0.0.1:7890
 
 # 完整流程：会改线上 KV / DNS / Worker，没有明确需要不要跑
@@ -405,7 +412,7 @@ export PROXYIP_HMAC_SECRET="<HMAC Secret>"
 npm ci --ignore-scripts && python3 scripts/auto_update.py
 ```
 
-阶段 4 已改为经 edgetunnel Worker 的真实端到端探测，本机 IPv4 即可验证 IPv6 落地（真正连 IPv6 的是 Worker）；当前叠加的是 E2E RTT 与 E2E 吞吐（默认 cdnjs 10 MiB 目标），有匹配的新鲜 `worker_e2e` 数据时默认叠加，提交 `docs/probe_local.json` 后 CI 会采用。
+当前排序以 `sgde-check` 的 Worker 侧探测延迟（`connect_ms + tls_ms + http_ms`）为主，CI 固定 runner 的直连吞吐作为容量项；本机阶段四默认关闭，不再参与排序。`docs/probe_local.json` 只在显式开启 `PROXYIP_LOCAL_PROBE_ENABLED=1` 时才作为可选的本地诊断叠加。
 
 ## 已知限制
 
@@ -413,7 +420,7 @@ npm ci --ignore-scripts && python3 scripts/auto_update.py
 - **上游证书校验**：上游 2026-10-29 起校验 TLS 叶证书主机名，反代证书的候选会被判失败，有效数比 10 月少了一些。
 - **IPv6 开关**：`PROXYIP_IPV6_ENABLED=1` 才筛选 IPv6 落地（`supports_ipv6=true`）；关闭时仍按 IPv4 落地筛选。当前候选入口仍来自 IPv4 源，IPv6 入口地址族不在开关范围内。
 - **稳定性历史不分落地族**：`docs/ip_history.json` 按 IP 记录成功率，不区分 IPv4/IPv6 落地；切换 `PROXYIP_IPV6_ENABLED` 后，同一 IP 的旧历史会继续参考，切换后的头几轮稳定性分数可能带有另一族的偏差。
-- **测速视角**：阶段 1/3 的 RTT 和吞吐是从 GitHub 美国 runner 直连 ProxyIP 测的；阶段 4 经 Worker 的 E2E 叠加测的是本机真实入口路径，但依赖本机 `EDT_HOST`/`EDT_UUID`，且文件需要提交后 CI 才能看到。两者不完全等价，阶段 4 是权重叠加而不是硬门槛。阶段 4 吞吐使用 Cloudflare CDN 上的 `cdnjs.cloudflare.com` 约 11 MB wasm 文件并按 10 MiB 预算截断，不是 `speed.cloudflare.com`（后者经 Worker 会超时）；文件 URL 或大小变化会改变吞吐可比性。
+- **测速视角**：主延迟来自 `sgde-check` 的 Worker 侧探测（Cloudflare Worker → ProxyIP → 目标），不包含本机 edtIP 入口；Worker 落点 colo 仍可能随入口变化，但单次分数不会被本机入口延迟直接带偏。CI 吞吐仍从 GitHub 固定 runner 直连 ProxyIP 测，是容量参考，不是 Worker 侧吞吐。本机阶段四默认关闭（含本机入口、单 colo，且依赖 `EDT_HOST`/`EDT_UUID`），仅作可选诊断。阶段 4 吞吐使用 Cloudflare CDN 上的 `cdnjs.cloudflare.com` 约 11 MB wasm 文件并按 10 MiB 预算截断，不是 `speed.cloudflare.com`（后者经 Worker 会超时）；文件 URL 或大小变化会改变吞吐可比性。
 - **主 IP 不择优**：见上文 failover。
 - **调度延迟**：见上文自动化。
 - **每轮都部署**：`wrangler deploy` 无条件执行。
@@ -488,7 +495,7 @@ A request to the Cloudflare API (/accounts) failed. Invalid access token [code: 
 
 | 路径 | 作用 |
 |---|---|
-| `build_dataset.py` | 收集、预算、验证、四阶段排序、failover、写 `docs/` |
+| `build_dataset.py` | 收集、预算、验证、Worker 侧延迟/吞吐排序、failover、写 `docs/` |
 | `worker.js` | Worker：路由、认证、KV 读取、状态页 |
 | `wrangler.toml` | Worker 名、KV binding |
 | `scripts/auto_update.py` | CI 编排：同步、部署、验证、审计、提交 |
@@ -498,7 +505,7 @@ A request to the Cloudflare API (/accounts) failed. Invalid access token [code: 
 | `tests/` | 排序、历史、failover、候选预算、ASN、Worker 认证、检测接口故障转移与重试预算的单元测试 |
 | `allowlist.txt` / `denylist.txt` | 手动候选（可选） |
 | `docs/` | 每轮的数据快照，由脚本生成，**不要手改** |
-| `docs/probe_local.json` | 阶段 4 经 Worker 的本地 E2E 叠加数据（`method=worker_e2e`）；匹配且新鲜时默认参与排序，CI 不覆盖 |
+| `docs/probe_local.json` | 旧的本机阶段 4 数据（`method=worker_e2e`）；默认不参与排序，仅作可选诊断，CI 不覆盖 |
 | `docs/operations.md` | 运维说明 |
 | `docs/archive/` | 2026-06 审计与计划，只作历史参考 |
 | `AGENTS.md` | 维护约定和线上操作禁令 |
@@ -512,7 +519,7 @@ KV 同步曾用 `wrangler kv key put`，在 CI 中因 Wrangler 额外请求 `/me
 2026-06 的审计报告与分阶段计划已全部落地，归档在 `docs/archive/`：
 
 - [docs/archive/audit-2026-06-04.md](docs/archive/audit-2026-06-04.md)：项目改进建议报告。
-- [docs/archive/implementation-plan-2026-06-04.md](docs/archive/implementation-plan-2026-06-04.md)：当时的分阶段落地计划。注意它指的是安全基线、访问控制、数据质量、Worker 性能，与本文[排序与测速：四个阶段](#排序与测速四个阶段)不是同一件事。
+- [docs/archive/implementation-plan-2026-06-04.md](docs/archive/implementation-plan-2026-06-04.md)：当时的分阶段落地计划。注意它指的是安全基线、访问控制、数据质量、Worker 性能，与本文[排序与测速：Worker 侧为主](#排序与测速worker-侧为主)不是同一件事。
 - [docs/archive/continue-2026-06-04.md](docs/archive/continue-2026-06-04.md)：历史延续记录。
 
 日常运行与部署以 [docs/operations.md](docs/operations.md) 和本文为准，不要从归档文档推断当前行为。

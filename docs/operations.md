@@ -21,7 +21,7 @@ GitHub Actions workflow：
 2. 安装 Node 24、Python 3.12。
 3. `npm ci` 按 `package-lock.json` 安装 wrangler（要求 Node ≥ 22.12）。
 4. Python / Worker 语法检查。
-5. `build_dataset.py` 生成 ProxyIP 数据（四阶段探测排序；阶段 4 为经 edgetunnel Worker 的本地端到端叠加，存在有效 `docs/probe_local.json` 时默认启用，见 README「排序与测速：四个阶段」）。
+5. `build_dataset.py` 生成 ProxyIP 数据（以 `sgde-check` Worker 侧延迟为主，CI 固定 runner 测吞吐；本机阶段 4 默认关闭，`docs/probe_local.json` 仅作可选诊断，见 README「排序与测速：Worker 侧为主」）。
 6. 校验 `docs/` 输出。
 7. 运行单元测试。
 8. 执行 `scripts/auto_update.py`（job env 带 `PROXYIP_SKIP_GENERATE=1`，跳过第 5 步已做过的生成）。

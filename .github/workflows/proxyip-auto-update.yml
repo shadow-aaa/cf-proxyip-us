@@ -37,6 +37,8 @@ jobs:
       PROXYIP_TARGET_COUNTRIES: "SG,DE,US"
       PROXYIP_PREFERRED_COLOS: "SIN,FRA,IAD"
       PROXYIP_RECORD_NAME: "sgde.181300.xyz"
+      # 本机阶段四含客户端入口（edtIP 会变），不作为 Worker 侧排序依据。
+      PROXYIP_LOCAL_PROBE_ENABLED: "0"
       PROXYIP_DNS_INCLUDE_SG: ${{ github.event.inputs.include_sg || vars.PROXYIP_DNS_INCLUDE_SG || 'false' }}
       # IPv6 落地开关：默认关闭，保持 IPv4 落地筛选不变；手动输入优先，其次仓库变量。
       PROXYIP_IPV6_ENABLED: ${{ github.event.inputs.ipv6 || vars.PROXYIP_IPV6_ENABLED || 'false' }}

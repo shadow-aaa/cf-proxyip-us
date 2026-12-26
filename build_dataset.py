@@ -167,12 +167,16 @@ THROUGHPUT_MIN_MBPS = float(os.environ.get("PROXYIP_THROUGHPUT_MIN_MBPS", "1.0")
 THROUGHPUT_MAX_AGE_HOURS = float(os.environ.get("PROXYIP_THROUGHPUT_MAX_AGE_HOURS", "72"))
 THROUGHPUT_CI_WEIGHT = float(os.environ.get("PROXYIP_THROUGHPUT_CI_WEIGHT", "0.4"))
 
-# Stage 4: local end-to-end probe overlay. The probe goes through the edgetunnel
-# Worker (client -> Worker -> ProxyIP -> target), matching the production path,
-# and is enabled by default once a fresh worker_e2e probe file exists. Legacy
-# direct-probe files are rejected by load_local_probe().
+# Stage 4: optional local end-to-end probe overlay. The probe goes through the
+# edgetunnel Worker (client -> Worker -> ProxyIP -> target), so it includes the
+# user's edtIP entry and one Worker colo; it is disabled by default. Legacy
+# direct-probe files are still rejected by load_local_probe().
 PROBE_ONLY = os.environ.get("PROXYIP_PROBE_ONLY", "") == "1"
-LOCAL_PROBE_ENABLED = os.environ.get("PROXYIP_LOCAL_PROBE_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
+# Local Stage 4 E2E includes the client -> Worker entry (which varies with the
+# user's edtIP) and a single Worker colo; it is disabled by default so it cannot
+# steer the Worker -> ProxyIP ranking. Explicit opt-in keeps the legacy overlay
+# available for manual diagnostics.
+LOCAL_PROBE_ENABLED = os.environ.get("PROXYIP_LOCAL_PROBE_ENABLED", "0").strip().lower() not in {"0", "false", "no", "off"}
 LOCAL_PROBE_PATH = DOCS / "probe_local.json"
 LOCAL_PROBE_WEIGHT = float(os.environ.get("PROXYIP_LOCAL_PROBE_WEIGHT", "0.6"))
 LOCAL_PROBE_MAX_AGE_HOURS = float(os.environ.get("PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS", "168"))
@@ -652,17 +656,48 @@ def probe_rtt(ip: str, samples: int = PROBE_SAMPLES, timeout: int = PROBE_TIMEOU
     }
 
 
+def worker_side_latency_ms(item: dict | None) -> int | None:
+    """Worker-side latency from the Cloudflare checker for the active landing family.
+
+    sgde-check returns connect_ms/tls_ms/http_ms measured inside its Worker.
+    Sum the available stages; this is the primary latency signal because it
+    excludes the client -> Worker entry path (which changes with edtIP).
+    """
+    if not isinstance(item, dict):
+        return None
+    exit_probe = ((item.get("probe_results") or {}).get(landing_family()) or {})
+    if not isinstance(exit_probe, dict) or exit_probe.get("ok") is False:
+        return None
+    total = 0.0
+    seen = False
+    for key in ("connect_ms", "tls_ms", "http_ms"):
+        value = exit_probe.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            continue
+        total += float(value)
+        seen = True
+    return int(round(total)) if seen else None
+
+
 def apply_probe(item: dict, probe: dict) -> dict:
-    """把本地探测结果挂到候选上，latency_ms 改义为本机握手 P50。"""
+    """挂上探测结果；有 sgde-check Worker 侧数据时 latency_ms 以 Worker 侧为准。"""
     item["api_latency_ms"] = item.get("latency_ms")
     exit_probe = ((item.get("probe_results") or {}).get(landing_family()) or {})
     if exit_probe.get("connect_ms") is not None:
         item["api_connect_ms"] = exit_probe.get("connect_ms")
     if exit_probe.get("tls_ms") is not None:
         item["api_tls_ms"] = exit_probe.get("tls_ms")
+    if exit_probe.get("http_ms") is not None:
+        item["api_http_ms"] = exit_probe.get("http_ms")
+    worker_latency = worker_side_latency_ms(item)
+    if worker_latency is not None:
+        item["worker_latency_ms"] = worker_latency
     item.update(probe)
     item["probe_attempted"] = True
-    item["latency_ms"] = probe["rtt_p50_ms"] if probe.get("rtt_ok") else PROBE_TIMEOUT * 1000
+    if worker_latency is not None:
+        item["latency_ms"] = worker_latency
+    else:
+        item["latency_ms"] = probe["rtt_p50_ms"] if probe.get("rtt_ok") else PROBE_TIMEOUT * 1000
     return item
 
 
@@ -1628,14 +1663,20 @@ def refresh_throughput(item: dict, history: dict, local: dict | None) -> None:
 
 
 def effective_latency_ms(item: dict) -> float:
-    """速度 + 抖动 + 采样不足 + 历史失败率折算成毫秒，越小越好。"""
+    """Worker-side latency + jitter + stability + transfer time, in ms; smaller is better."""
     stability = item.get("stability") if isinstance(item.get("stability"), dict) else default_stability()
-    rtt_p50 = item.get("rtt_p50_ms") if isinstance(item.get("rtt_p50_ms"), int) else None
-    latency = item.get("latency_ms") if isinstance(item.get("latency_ms"), int) else 999999
-    base = rtt_p50 if rtt_p50 is not None else latency
-    hist_lat = stability.get("avg_latency_ms_recent")
-    if rtt_p50 is not None and isinstance(hist_lat, (int, float)):
-        base = LATENCY_BLEND_WEIGHT * rtt_p50 + (1.0 - LATENCY_BLEND_WEIGHT) * hist_lat
+    worker_latency = item.get("worker_latency_ms")
+    if isinstance(worker_latency, bool) or not isinstance(worker_latency, (int, float)) or worker_latency < 0:
+        worker_latency = None
+    if worker_latency is not None:
+        base = float(worker_latency)
+    else:
+        rtt_p50 = item.get("rtt_p50_ms") if isinstance(item.get("rtt_p50_ms"), int) else None
+        latency = item.get("latency_ms") if isinstance(item.get("latency_ms"), int) else 999999
+        base = rtt_p50 if rtt_p50 is not None else latency
+        hist_lat = stability.get("avg_latency_ms_recent")
+        if rtt_p50 is not None and isinstance(hist_lat, (int, float)):
+            base = LATENCY_BLEND_WEIGHT * rtt_p50 + (1.0 - LATENCY_BLEND_WEIGHT) * hist_lat
     jitter = item.get("rtt_jitter_ms") if isinstance(item.get("rtt_jitter_ms"), int) else 0
     success_rate = float(stability.get("effective_success_rate", HISTORY_UNKNOWN_RATE))
     return (
@@ -1939,7 +1980,11 @@ def slim_item(item: dict) -> dict:
         "rtt_jitter_ms": item.get("rtt_jitter_ms"),
         "rtt_samples": item.get("rtt_samples"),
         "rtt_ok": item.get("rtt_ok"),
+        "worker_latency_ms": item.get("worker_latency_ms"),
         "api_latency_ms": item.get("api_latency_ms"),
+        "api_connect_ms": item.get("api_connect_ms"),
+        "api_tls_ms": item.get("api_tls_ms"),
+        "api_http_ms": item.get("api_http_ms"),
         "throughput_mbps": item.get("throughput_mbps"),
         "eff_throughput_mbps": item.get("eff_throughput_mbps"),
         "throughput_source": item.get("throughput_source"),
@@ -2383,7 +2428,7 @@ def probe_only_main() -> None:
     LOCAL_PROBE_PATH.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"wrote {LOCAL_PROBE_PATH}", flush=True)
     print(
-        "stage 4 worker E2E overlay file written; commit docs/probe_local.json to let CI merge it",
+        "stage 4 worker E2E diagnostic file written; CI ranking uses Worker-side sgde-check latency and ignores this file by default",
         flush=True,
     )
 
@@ -2567,7 +2612,7 @@ def main() -> None:
     valid = [x for x in verified if is_target_region(x)]
     valid.sort(key=rank_key)
 
-    # Stage 3: 廉价 RTT 先筛出 Top N，再对这个小池子做真实下载测速。
+    # Stage 3: 按 Worker 侧有效延迟筛出 Top N，再对这个小池子做真实下载测速。
     throughput_pool_items = throughput_pool(valid, previous_ip)
     throughput_by_ip: dict[str, dict] = {}
     if throughput_pool_items:
@@ -2612,8 +2657,15 @@ def main() -> None:
             "dns_include_sg": DNS_INCLUDE_SG,
             "preferred_colos": PREFERRED_COLOS,
             "selection_policy": "primary is one stable IP from DE/US that is always published to DNS; DE and US each get one DNS A record; SG is always selected/stored but only written to DNS when PROXYIP_DNS_INCLUDE_SG is enabled",
-            "ranking": "four stages (local RTT/jitter, rolling stability, throughput, local end-to-end probe through the edgetunnel Worker overlaid by default when fresh worker_e2e data exists): quality gate first (bot score >= min, target region, no corporateProxy/verifiedBot, third-party verification, local handshake latency <= max, jitter <= max, enough probe samples, 7d success rate), then effective latency = blended local P50 + jitter weight + stability penalty + transfer time of a fixed payload; bot score only breaks ties inside the gate",
-            "latency_metric": "local TCP+TLS handshake P50 in ms; third-party checker round trip kept as api_latency_ms; measured download throughput folded in as transfer time",
+            "ranking": "Worker-side priority: quality gate first (bot score >= min, target region, no corporateProxy/verifiedBot, third-party verification, Worker-side latency <= max, jitter <= max, enough CI probe samples, 7d success rate), then effective latency = sgde-check Worker-side connect+TLS+HTTP latency + jitter weight + stability penalty + transfer time of a fixed payload; local Stage 4 overlay is disabled by default",
+            "latency_metric": "primary: sgde-check Worker-side probe_results.<landing_family>.connect_ms + tls_ms + http_ms in ms (excludes client -> Worker edtIP path); runner TCP+TLS P50 is kept as rtt_p50_ms/jitter/gate fallback; measured CI download throughput folded in as transfer time",
+            "worker_side_latency": {
+                "source": "sgde-check probe_results",
+                "fields": ["connect_ms", "tls_ms", "http_ms"],
+                "family": landing_family(),
+                "aggregation": "sum available values",
+                "weight": "primary",
+            },
             "probe": {
                 "samples": PROBE_SAMPLES,
                 "timeout_s": PROBE_TIMEOUT,
@@ -2646,6 +2698,7 @@ def main() -> None:
                 "weight": LOCAL_PROBE_WEIGHT,
                 "throughput_weight": LOCAL_THROUGHPUT_WEIGHT,
                 "max_age_hours": LOCAL_PROBE_MAX_AGE_HOURS,
+                "policy": "disabled by default: local Stage 4 includes the client -> Worker edtIP path and one Worker colo; Worker-side sgde-check timings are primary",
             },
             "stability_history": {
                 "window_checks": HISTORY_WINDOW,
