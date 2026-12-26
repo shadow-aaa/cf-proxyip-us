@@ -9,11 +9,11 @@ on:
       include_sg:
         description: "本次手动运行是否把 SG 写入 DNS（true/false）；留空使用仓库变量 PROXYIP_DNS_INCLUDE_SG"
         required: false
-        default: "false"
+        default: ""
       ipv6:
         description: "本次手动运行是否按 IPv6 落地筛选（true/false）；留空使用仓库变量 PROXYIP_IPV6_ENABLED"
         required: false
-        default: "false"
+        default: ""
 
 concurrency:
   group: proxyip-auto-update
