@@ -33,6 +33,12 @@ class WorkerStaticTest(unittest.TestCase):
         for needle in ['href="/sg.txt"', 'href="/de.txt"', 'href="/us.txt"', '"/us.txt": "US"', "risk.exit_colo", "出口 Colo"]:
             self.assertIn(needle, WORKER)
 
+    def test_dns_a_records_have_copy_button(self) -> None:
+        self.assertIn('id="dns-ips"', WORKER)
+        self.assertIn('id="copy-dns-btn"', WORKER)
+        self.assertIn("function copyDnsIps()", WORKER)
+        self.assertIn("function copyTextWithFallback(text, done)", WORKER)
+
     def test_access_cookie_is_signed_and_parsed_exactly(self) -> None:
         self.assertNotIn('ACCESS_VALUE', WORKER)
         self.assertNotIn('.includes(`${ACCESS_COOKIE}=', WORKER)

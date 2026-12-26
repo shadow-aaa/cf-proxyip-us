@@ -474,6 +474,12 @@ th{font-weight:600;background:#f9fafb}
 #token-box{background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:12px 16px;margin:12px 0;font-family:monospace;font-size:13px;word-break:break-all;display:none;position:relative}
 #token-box .copy-btn{position:absolute;top:8px;right:8px;background:#047857;color:#fff;border:none;border-radius:6px;padding:4px 12px;cursor:pointer;font-size:12px}
 #token-box .copy-btn:hover{background:#065f46}
+.dns-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.copy-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:1px solid #d1d5db;border-radius:6px;background:#fff;color:#4b5563;cursor:pointer;flex:none}
+.copy-icon-btn:hover{border-color:#9ca3af;background:#f3f4f6;color:#111827}
+.copy-icon-btn:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.copy-icon-btn svg{width:14px;height:14px;display:block}
+.copy-icon-btn.copied{border-color:#6ee7b7;background:#ecfdf5;color:#047857}
 .status-row{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0}
 .status-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:20px;font-size:13px;font-weight:500}
 .status-chip.ok{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0}
@@ -498,7 +504,7 @@ th{font-weight:600;background:#f9fafb}
 
 <h2>当前稳定主 IP</h2>
 <div class="current-ip">${escapeHtml(current || "none")}</div>
-<p class="muted">DNS A 记录：${dnsIps.map((ip) => escapeHtml(ip)).join(",") || "none"}</p>
+<p class="muted dns-line">DNS A 记录：<span id="dns-ips">${dnsIps.map((ip) => escapeHtml(ip)).join(",") || "none"}</span>${dnsIps.length ? `<button type="button" class="copy-icon-btn" id="copy-dns-btn" onclick="copyDnsIps()" aria-label="复制 DNS A 记录" title="复制 DNS A 记录"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5V3.7A1.2 1.2 0 0 0 9.3 2.5H3.7A1.2 1.2 0 0 0 2.5 3.7v5.6a1.2 1.2 0 0 0 1.2 1.2h1.8"/></svg></button>` : ""}</p>
 
 <h2>备用候选</h2>
 <p>${top5Ips.map((ip, i) => `<code>${escapeHtml(ip)}</code>`).join(" &nbsp; ")}</p>
@@ -564,6 +570,47 @@ async function fetchToken() {
   } finally {
     btn.disabled = false;
   }
+}
+
+function fallbackCopyText(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    document.execCommand('copy');
+  } finally {
+    document.body.removeChild(ta);
+  }
+  if (done) done();
+}
+
+function copyTextWithFallback(text, done) {
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done, () => fallbackCopyText(text, done));
+    return;
+  }
+  fallbackCopyText(text, done);
+}
+
+function copyDnsIps() {
+  const value = (document.getElementById('dns-ips')?.textContent || '').trim();
+  if (!value || value === 'none') return;
+  const btn = document.getElementById('copy-dns-btn');
+  copyTextWithFallback(value, () => {
+    if (!btn) return;
+    btn.classList.add('copied');
+    btn.title = '已复制';
+    btn.setAttribute('aria-label', '已复制');
+    setTimeout(() => {
+      btn.classList.remove('copied');
+      btn.title = '复制 DNS A 记录';
+      btn.setAttribute('aria-label', '复制 DNS A 记录');
+    }, 1500);
+  });
 }
 
 function copyToken() {
