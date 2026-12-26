@@ -179,15 +179,15 @@ LOCAL_PROBE_MAX_AGE_HOURS = float(os.environ.get("PROXYIP_LOCAL_PROBE_MAX_AGE_HO
 LOCAL_THROUGHPUT_WEIGHT = float(os.environ.get("PROXYIP_LOCAL_THROUGHPUT_WEIGHT", "0.6"))
 LOCAL_E2E_SAMPLES = max(1, int(os.environ.get("PROXYIP_LOCAL_E2E_SAMPLES", "2")))
 LOCAL_E2E_WORKERS = max(1, int(os.environ.get("PROXYIP_LOCAL_E2E_WORKERS", str(E2E_WORKERS))))
-LOCAL_E2E_THROUGHPUT_TOP_N = max(0, int(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N", "10")))
-LOCAL_E2E_THROUGHPUT_BYTES = int(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_BYTES", str(1024 * 1024)))
+LOCAL_E2E_THROUGHPUT_TOP_N = max(0, int(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N", "30")))
+LOCAL_E2E_THROUGHPUT_BYTES = int(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_BYTES", str(10 * 1024 * 1024)))
 LOCAL_E2E_THROUGHPUT_TIMEOUT = float(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_TIMEOUT", "12"))
 # speed.cloudflare.com/__down times out through the Worker/proxyIP path. cdnjs is
-# Cloudflare-hosted and its large static files work through that same path.
+# Cloudflare-hosted; a >10 MB wasm asset works through that same path.
 E2E_DOWNLOAD_TARGET = (os.environ.get("PROXYIP_E2E_DOWNLOAD_TARGET", "cdnjs.cloudflare.com").strip() or "cdnjs.cloudflare.com")
 LOCAL_E2E_DOWNLOAD_PATH = (
-    os.environ.get("PROXYIP_E2E_DOWNLOAD_PATH", "/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js").strip()
-    or "/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
+    os.environ.get("PROXYIP_E2E_DOWNLOAD_PATH", "/ajax/libs/onnxruntime-web/1.20.1/ort-wasm-simd-threaded.wasm").strip()
+    or "/ajax/libs/onnxruntime-web/1.20.1/ort-wasm-simd-threaded.wasm"
 )
 
 
