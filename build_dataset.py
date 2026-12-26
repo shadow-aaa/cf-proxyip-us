@@ -1664,7 +1664,8 @@ def refresh_throughput(item: dict, history: dict, local: dict | None) -> None:
 
 def effective_latency_ms(item: dict) -> float:
     """Worker-side latency + jitter + stability + transfer time, in ms; smaller is better."""
-    stability = item.get("stability") if isinstance(item.get("stability"), dict) else default_stability()
+    stability_value = item.get("stability")
+    stability: dict = stability_value if isinstance(stability_value, dict) else default_stability()
     worker_latency = item.get("worker_latency_ms")
     if isinstance(worker_latency, bool) or not isinstance(worker_latency, (int, float)) or worker_latency < 0:
         worker_latency = None
