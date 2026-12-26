@@ -498,7 +498,7 @@ th{font-weight:600;background:#f9fafb}
 
 <h2>当前稳定主 IP</h2>
 <div class="current-ip">${escapeHtml(current || "none")}</div>
-<p class="muted">DNS A 记录：${dnsIps.map((ip) => `<code>${escapeHtml(ip)}</code>`).join(" &nbsp; ") || "none"}</p>
+<p class="muted">DNS A 记录：${dnsIps.map((ip) => escapeHtml(ip)).join(",") || "none"}</p>
 
 <h2>备用候选</h2>
 <p>${top5Ips.map((ip, i) => `<code>${escapeHtml(ip)}</code>`).join(" &nbsp; ")}</p>
