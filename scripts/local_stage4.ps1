@@ -8,7 +8,7 @@ param(
     [int]$Samples = 2,
     [int]$Workers = 8,
     [int]$Timeout = 12,
-    [int]$ThroughputTopN = 0,
+    [int]$ThroughputTopN = 30,
     [string]$Python = $env:PYTHON,
     [switch]$NoPull,
     [switch]$NoPush,
