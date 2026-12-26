@@ -183,6 +183,10 @@ LOCAL_E2E_THROUGHPUT_TOP_N = max(0, int(os.environ.get("PROXYIP_LOCAL_E2E_THROUG
 LOCAL_E2E_THROUGHPUT_BYTES = int(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_BYTES", str(2 * 1024 * 1024)))
 LOCAL_E2E_THROUGHPUT_TIMEOUT = float(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_TIMEOUT", "12"))
 E2E_DOWNLOAD_TARGET = (os.environ.get("PROXYIP_E2E_DOWNLOAD_TARGET", "speed.cloudflare.com").strip() or "speed.cloudflare.com")
+LOCAL_E2E_DOWNLOAD_PATH = (
+    os.environ.get("PROXYIP_E2E_DOWNLOAD_PATH", "/__down?bytes={bytes}").strip()
+    or "/__down?bytes={bytes}"
+)
 
 
 def now_iso() -> str:
@@ -1166,10 +1170,15 @@ def _e2e_result(ip: str, verdict: str, sec: float, colo: str = "", note: str = "
 
 
 def e2e_download_one(proxyip: str, worker_host: str, target: str, timeout: float, uuid_str: str | None = None,
-                     byte_budget: int | None = None) -> dict:
+                     byte_budget: int | None = None, path: str | None = None) -> dict:
     """Download a small payload through the real Worker -> ProxyIP path and report MB/s."""
     uuid_str = E2E_UUID if uuid_str is None else uuid_str
     byte_budget = LOCAL_E2E_THROUGHPUT_BYTES if byte_budget is None else byte_budget
+    request_path = LOCAL_E2E_DOWNLOAD_PATH if path is None else path
+    if "{bytes}" in request_path:
+        request_path = request_path.format(bytes=byte_budget)
+    if not request_path.startswith("/"):
+        request_path = "/" + request_path
     result = {
         "ok": False, "mbps": None, "bytes": 0, "duration_ms": 0,
         "ttfb_ms": 0, "complete": False, "error": None,
@@ -1182,7 +1191,7 @@ def e2e_download_one(proxyip: str, worker_host: str, target: str, timeout: float
         tunnel = E2ETunnel(ws, target)
         tunnel.handshake()
         req = (
-            f"GET /__down?bytes={byte_budget} HTTP/1.1\r\nHost: {target}\r\n"
+            f"GET {request_path} HTTP/1.1\r\nHost: {target}\r\n"
             "User-Agent: curl/8.0.0\r\nAccept: */*\r\nConnection: close\r\n\r\n"
         )
         tunnel.send(req.encode())
