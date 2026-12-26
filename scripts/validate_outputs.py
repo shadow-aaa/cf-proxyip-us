@@ -119,6 +119,8 @@ def main() -> None:
         require(len(payload["rtt"]) > 0, "probe_local.json rtt map is empty")
         if payload.get("method") == "worker_e2e":
             require(bool(payload.get("target")), "worker_e2e probe_local.json is missing target")
+            require(bool(payload.get("download_target")), "worker_e2e probe_local.json is missing download_target")
+            require(bool(payload.get("download_path")), "worker_e2e probe_local.json is missing download_path")
             require(isinstance(payload.get("ipv6_enabled"), bool), "worker_e2e probe_local.json is missing ipv6_enabled")
 
     require(state.get("current_ip") == current, "state.json current_ip does not match current.txt")

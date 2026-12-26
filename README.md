@@ -198,8 +198,8 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 
 - RTT 按 `PROXYIP_LOCAL_PROBE_WEIGHT` 加权合并；抖动取两边更差的那个。
 - 本地探测补不上 CI 侧的握手时，用本地结果顶上，采样缺口按两边较大值算。
-- 阶段 4 **吞吐默认关闭**（`PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N=0`）：实测默认目标 `speed.cloudflare.com` 经 Worker/ProxyIP 不可达，会超时；RTT 端到端探测已验证可用。需要吞吐时自行设置可达的 `PROXYIP_E2E_DOWNLOAD_TARGET` 并开启 `PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N`，将按 `PROXYIP_THROUGHPUT_CI_WEIGHT` 与 `PROXYIP_LOCAL_THROUGHPUT_WEIGHT` 加权。
-- 文件超过 `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` 就整份丢弃；没有 `method=worker_e2e` 的旧直连文件、目标不一致或 IPv6 开关不一致的文件都会被忽略。
+- 阶段 4 **吞吐默认开启**（`PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N=10`，每次 1 MiB）：默认使用 Cloudflare CDN 上的 `cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js`，经 Worker/ProxyIP 实测可达（约 1.3–1.9 MB/s）；它按 `PROXYIP_THROUGHPUT_CI_WEIGHT` 与 `PROXYIP_LOCAL_THROUGHPUT_WEIGHT` 加权。`speed.cloudflare.com/__down` 经 Worker 仍会超时，不要用它做阶段 4 E2E 测速。目标可用 `PROXYIP_E2E_DOWNLOAD_TARGET` 与 `PROXYIP_E2E_DOWNLOAD_PATH` 覆盖，二者任一变化都会让旧 `probe_local.json` 被忽略。
+- 文件超过 `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` 就整份丢弃；没有 `method=worker_e2e` 的旧直连文件、`target` 或下载目标/路径不一致、IPv6 开关不一致的文件都会被忽略。
 - 本地 E2E 需要 `EDT_HOST` 和有效的 `EDT_UUID`（只通过环境变量或本地密钥配置，不要写进仓库）。`PROXYIP_LOCAL_PROBE_ENABLED` 默认开启，置 `0` 可暂时关闭叠加。
 - 本地产出文件要提交到仓库后 CI 才能使用：CI 的 `git add` 白名单没有它，不会覆盖。
 - 已提供 Windows 自动脚本 `scripts/local_stage4.ps1`：自动拉取 main、探测、检查输出，并在成功后提交并推送 `docs/probe_local.json`；`-NoPush` 只生成本地文件。
@@ -376,10 +376,11 @@ python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state 
 | `PROXYIP_LOCAL_PROBE_MAX_AGE_HOURS` | `168` | `docs/probe_local.json` 超过多少小时就不再采信 |
 | `PROXYIP_LOCAL_E2E_SAMPLES` | `2` | 阶段 4 每个候选的 Worker E2E 采样次数 |
 | `PROXYIP_LOCAL_E2E_WORKERS` | 同 `EDT_WORKERS`（8） | 阶段 4 并发数 |
-| `PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N` | `0`（关闭） | 阶段 4 做 E2E 吞吐的候选数；默认下载目标经 Worker 不可达，设为大于 0 前先换可达目标 |
-| `PROXYIP_LOCAL_E2E_THROUGHPUT_BYTES` | `2097152` | 阶段 4 E2E 下载字节数 |
+| `PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N` | `10` | 阶段 4 做 E2E 吞吐的候选数（RTT 排序后取前 N；当前主 IP 额外必测） |
+| `PROXYIP_LOCAL_E2E_THROUGHPUT_BYTES` | `1048576` | 阶段 4 E2E 下载字节数 |
 | `PROXYIP_LOCAL_E2E_THROUGHPUT_TIMEOUT` | `12` | 阶段 4 E2E 吞吐超时，秒 |
-| `PROXYIP_E2E_DOWNLOAD_TARGET` | `speed.cloudflare.com` | 阶段 4 E2E 吞吐目标，必须是经 Worker 可达的 CF 托管站点 |
+| `PROXYIP_E2E_DOWNLOAD_TARGET` | `cdnjs.cloudflare.com` | 阶段 4 E2E 吞吐目标；必须是经 Worker 可达的 CF 托管站点 |
+| `PROXYIP_E2E_DOWNLOAD_PATH` | `/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js` | 阶段 4 下载路径；含 `{bytes}` 时会替换为下载字节数，固定文件路径则下载到文件结束 |
 
 ## 本地运行
 
@@ -404,7 +405,7 @@ export PROXYIP_HMAC_SECRET="<HMAC Secret>"
 npm ci --ignore-scripts && python3 scripts/auto_update.py
 ```
 
-阶段 4 已改为经 edgetunnel Worker 的真实端到端探测，本机 IPv4 即可验证 IPv6 落地（真正连 IPv6 的是 Worker）；当前叠加的是 E2E RTT（吞吐默认关闭），有匹配的新鲜 `worker_e2e` 数据时默认叠加，提交 `docs/probe_local.json` 后 CI 会采用。
+阶段 4 已改为经 edgetunnel Worker 的真实端到端探测，本机 IPv4 即可验证 IPv6 落地（真正连 IPv6 的是 Worker）；当前叠加的是 E2E RTT 与 E2E 吞吐（默认 cdnjs PDF 目标，1 MiB），有匹配的新鲜 `worker_e2e` 数据时默认叠加，提交 `docs/probe_local.json` 后 CI 会采用。
 
 ## 已知限制
 
@@ -412,7 +413,7 @@ npm ci --ignore-scripts && python3 scripts/auto_update.py
 - **上游证书校验**：上游 2026-10-29 起校验 TLS 叶证书主机名，反代证书的候选会被判失败，有效数比 10 月少了一些。
 - **IPv6 开关**：`PROXYIP_IPV6_ENABLED=1` 才筛选 IPv6 落地（`supports_ipv6=true`）；关闭时仍按 IPv4 落地筛选。当前候选入口仍来自 IPv4 源，IPv6 入口地址族不在开关范围内。
 - **稳定性历史不分落地族**：`docs/ip_history.json` 按 IP 记录成功率，不区分 IPv4/IPv6 落地；切换 `PROXYIP_IPV6_ENABLED` 后，同一 IP 的旧历史会继续参考，切换后的头几轮稳定性分数可能带有另一族的偏差。
-- **测速视角**：阶段 1/3 的 RTT 和吞吐是从 GitHub 美国 runner 直连 ProxyIP 测的；阶段 4 经 Worker 的 E2E 叠加测的是本机真实入口路径，但依赖本机 `EDT_HOST`/`EDT_UUID`，且文件需要提交后 CI 才能看到。两者不完全等价，阶段 4 是权重叠加而不是硬门槛；阶段 4 吞吐默认关闭，因为默认 `speed.cloudflare.com` 经 Worker 实测超时。
+- **测速视角**：阶段 1/3 的 RTT 和吞吐是从 GitHub 美国 runner 直连 ProxyIP 测的；阶段 4 经 Worker 的 E2E 叠加测的是本机真实入口路径，但依赖本机 `EDT_HOST`/`EDT_UUID`，且文件需要提交后 CI 才能看到。两者不完全等价，阶段 4 是权重叠加而不是硬门槛。阶段 4 吞吐使用 Cloudflare CDN 上的 `cdnjs.cloudflare.com` 约 1 MB 静态文件，不是 `speed.cloudflare.com`（后者经 Worker 会超时）；文件 URL 或大小变化会改变吞吐可比性。
 - **主 IP 不择优**：见上文 failover。
 - **调度延迟**：见上文自动化。
 - **每轮都部署**：`wrangler deploy` 无条件执行。

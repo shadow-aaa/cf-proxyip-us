@@ -179,13 +179,15 @@ LOCAL_PROBE_MAX_AGE_HOURS = float(os.environ.get("PROXYIP_LOCAL_PROBE_MAX_AGE_HO
 LOCAL_THROUGHPUT_WEIGHT = float(os.environ.get("PROXYIP_LOCAL_THROUGHPUT_WEIGHT", "0.6"))
 LOCAL_E2E_SAMPLES = max(1, int(os.environ.get("PROXYIP_LOCAL_E2E_SAMPLES", "2")))
 LOCAL_E2E_WORKERS = max(1, int(os.environ.get("PROXYIP_LOCAL_E2E_WORKERS", str(E2E_WORKERS))))
-LOCAL_E2E_THROUGHPUT_TOP_N = max(0, int(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N", "0")))
-LOCAL_E2E_THROUGHPUT_BYTES = int(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_BYTES", str(2 * 1024 * 1024)))
+LOCAL_E2E_THROUGHPUT_TOP_N = max(0, int(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N", "10")))
+LOCAL_E2E_THROUGHPUT_BYTES = int(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_BYTES", str(1024 * 1024)))
 LOCAL_E2E_THROUGHPUT_TIMEOUT = float(os.environ.get("PROXYIP_LOCAL_E2E_THROUGHPUT_TIMEOUT", "12"))
-E2E_DOWNLOAD_TARGET = (os.environ.get("PROXYIP_E2E_DOWNLOAD_TARGET", "speed.cloudflare.com").strip() or "speed.cloudflare.com")
+# speed.cloudflare.com/__down times out through the Worker/proxyIP path. cdnjs is
+# Cloudflare-hosted and its large static files work through that same path.
+E2E_DOWNLOAD_TARGET = (os.environ.get("PROXYIP_E2E_DOWNLOAD_TARGET", "cdnjs.cloudflare.com").strip() or "cdnjs.cloudflare.com")
 LOCAL_E2E_DOWNLOAD_PATH = (
-    os.environ.get("PROXYIP_E2E_DOWNLOAD_PATH", "/__down?bytes={bytes}").strip()
-    or "/__down?bytes={bytes}"
+    os.environ.get("PROXYIP_E2E_DOWNLOAD_PATH", "/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js").strip()
+    or "/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
 )
 
 
@@ -1523,6 +1525,10 @@ def load_local_probe(now_ts: datetime | None = None) -> dict | None:
         return None
     if data.get("target") != E2E_TARGET:
         return None
+    if data.get("download_target") != E2E_DOWNLOAD_TARGET:
+        return None
+    if data.get("download_path") != LOCAL_E2E_DOWNLOAD_PATH:
+        return None
     if bool(data.get("ipv6_enabled")) != IPV6_ENABLED:
         return None
     probed_at = parse_timestamp(data.get("probed_at"))
@@ -2335,7 +2341,7 @@ def probe_only_main() -> None:
     if pool_ips:
         print(
             f"e2e throughput probing {len(pool_ips)} ips "
-            f"({LOCAL_E2E_THROUGHPUT_BYTES} bytes each via {E2E_DOWNLOAD_TARGET})",
+            f"({LOCAL_E2E_THROUGHPUT_BYTES} bytes each via {E2E_DOWNLOAD_TARGET}{LOCAL_E2E_DOWNLOAD_PATH})",
             flush=True,
         )
         for index, ip in enumerate(pool_ips, 1):
@@ -2354,6 +2360,7 @@ def probe_only_main() -> None:
         "method": "worker_e2e",
         "target": E2E_TARGET,
         "download_target": E2E_DOWNLOAD_TARGET,
+        "download_path": LOCAL_E2E_DOWNLOAD_PATH,
         "ipv6_enabled": IPV6_ENABLED,
         "rtt": rtt,
         "throughput": throughput,
@@ -2365,6 +2372,7 @@ def probe_only_main() -> None:
             "timeout_s": E2E_TIMEOUT,
             "throughput_bytes": LOCAL_E2E_THROUGHPUT_BYTES,
             "throughput_top_n": LOCAL_E2E_THROUGHPUT_TOP_N,
+            "download_path": LOCAL_E2E_DOWNLOAD_PATH,
             "rtt_weight": LOCAL_PROBE_WEIGHT,
             "throughput_weight": LOCAL_THROUGHPUT_WEIGHT,
             "max_age_hours": LOCAL_PROBE_MAX_AGE_HOURS,

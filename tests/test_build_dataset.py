@@ -387,6 +387,8 @@ class LocalProbeTest(unittest.TestCase):
             "probed_at": probed_at,
             "method": "worker_e2e",
             "target": build_dataset.E2E_TARGET,
+            "download_target": build_dataset.E2E_DOWNLOAD_TARGET,
+            "download_path": build_dataset.LOCAL_E2E_DOWNLOAD_PATH,
             "ipv6_enabled": build_dataset.IPV6_ENABLED,
             "rtt": {"10.0.0.1": {"rtt_ok": True}},
             "throughput": {},
@@ -433,6 +435,10 @@ class LocalProbeTest(unittest.TestCase):
     def test_mismatched_target_or_family_is_ignored(self) -> None:
         now = datetime.now(UTC)
         self._write(self._e2e_payload(now.isoformat(), target="other.example"))
+        self.assertIsNone(build_dataset.load_local_probe(now))
+        self._write(self._e2e_payload(now.isoformat(), download_target="other.example"))
+        self.assertIsNone(build_dataset.load_local_probe(now))
+        self._write(self._e2e_payload(now.isoformat(), download_path="/other"))
         self.assertIsNone(build_dataset.load_local_probe(now))
         self._write(self._e2e_payload(now.isoformat(), ipv6_enabled=not build_dataset.IPV6_ENABLED))
         self.assertIsNone(build_dataset.load_local_probe(now))

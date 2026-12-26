@@ -26,7 +26,7 @@
 - 不要把 Cloudflare API Token、GitHub Token、HMAC Secret 写入仓库、日志、README 或记忆。
 - README 示例中只能使用 `<Cloudflare API Token>`、`<HMAC Secret>` 等占位符。
 - `docs/full.json`、`docs/ip_history.json`、`docs/state.json` 是数据产物，由脚本生成；改动只应来自脚本，不要手改。
-- `docs/probe_local.json` 是阶段 4 经 edgetunnel Worker 的端到端叠加数据（`method=worker_e2e`）；文件新鲜、target 与 `PROXYIP_IPV6_ENABLED` 匹配时默认参与排序。CI 的 `git add` 白名单里没有它（不会被覆盖），需要本地提交后 CI 才能看到；旧的 `site=local` 直连文件必须继续忽略。
+- `docs/probe_local.json` 是阶段 4 经 edgetunnel Worker 的端到端叠加数据（`method=worker_e2e`）；文件新鲜、`target`、下载目标/路径与 `PROXYIP_IPV6_ENABLED` 匹配时默认参与排序。CI 的 `git add` 白名单里没有它（不会被覆盖），需要本地提交后 CI 才能看到；旧的 `site=local` 直连文件必须继续忽略。
 - 根目录 `result.json` 是中间产物，已 gitignore，不要提交。
 
 ## 排序管线（四阶段）
@@ -36,7 +36,7 @@
 1. 本地 RTT 与抖动：本机 `PROXYIP_PROBE_SAMPLES` 次 TCP+TLS 采样，P50 作 `latency_ms`，max-min 作 `rtt_jitter_ms`。
 2. 滚动稳定性历史：读 `docs/ip_history.json` 的 7 天成功率与 `PROXYIP_HISTORY_LAT_WINDOW` 次历史均值。
 3. 两级筛选与真实吞吐：廉价 RTT 筛出 `PROXYIP_THROUGHPUT_TOP_N` + 当前主 IP，经 ProxyIP 下载 10MB 测 MB/s。
-4. 经 Worker 的本地端到端探测叠加（默认启用）：`PROXYIP_LOCAL_PROBE_ENABLED` 默认开启，读取新鲜的 `docs/probe_local.json`（`method=worker_e2e`，target 和 IPv6 开关匹配）并按权重并入前三项。探测路径是 `客户端 → edgetunnel Worker → ProxyIP → 目标`；本机只需要 IPv4 访问 Worker，IPv6 落地由 Worker 侧完成。阶段 4 吞吐默认关闭（`PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N=0`），当前稳定可用的是 E2E RTT。Windows 本地用 `scripts/local_stage4.ps1`；需要经 Clash 时传 `-Socks5 host:port`（对应 `PROXYIP_LOCAL_SOCKS5`），不传则直连 Worker。
+4. 经 Worker 的本地端到端探测叠加（默认启用）：`PROXYIP_LOCAL_PROBE_ENABLED` 默认开启，读取新鲜的 `docs/probe_local.json`（`method=worker_e2e`，target 和 IPv6 开关匹配）并按权重并入前三项。探测路径是 `客户端 → edgetunnel Worker → ProxyIP → 目标`；本机只需要 IPv4 访问 Worker，IPv6 落地由 Worker 侧完成。阶段 4 吞吐默认开启（`PROXYIP_LOCAL_E2E_THROUGHPUT_TOP_N=10`），默认目标为 Cloudflare CDN 的 `cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js`（1 MiB）；`speed.cloudflare.com/__down` 经 Worker 会超时，不要用。Windows 本地用 `scripts/local_stage4.ps1`；需要经 Clash 时传 `-Socks5 host:port`（对应 `PROXYIP_LOCAL_SOCKS5`），不传则直连 Worker。
 
 先过质量门槛（bot score、地区、P50、抖动、有效样本数、7 天成功率、`stability.gate_ok`），再按有效延迟升序。吞吐只进有效延迟与当前主 IP 门槛，不进质量门槛。
 
