@@ -1,6 +1,6 @@
 param(
-    [string]$EdtHost = $env:EDT_HOST,
-    [string]$EdtUuid = $env:EDT_UUID,
+    [string]$EdtHost = '',
+    [string]$EdtUuid = '',
     [string]$Target = $(if ($env:EDT_TARGET) { $env:EDT_TARGET } else { 'urlimage.cc' }),
     [switch]$Ipv6,
     [switch]$Ipv4,
@@ -31,9 +31,6 @@ function Read-SecretText([string]$Prompt) {
         [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
     }
 }
-
-if (-not $EdtHost) { $EdtHost = [Environment]::GetEnvironmentVariable('EDT_HOST', 'User') }
-if (-not $EdtUuid) { $EdtUuid = [Environment]::GetEnvironmentVariable('EDT_UUID', 'User') }
 
 if (-not $EdtHost) {
     if ($NonInteractive) { throw 'EDT_HOST is missing (set env or pass -EdtHost)' }
