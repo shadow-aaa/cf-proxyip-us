@@ -32,6 +32,9 @@ function Read-SecretText([string]$Prompt) {
     }
 }
 
+if (-not $EdtHost) { $EdtHost = [Environment]::GetEnvironmentVariable('EDT_HOST', 'User') }
+if (-not $EdtUuid) { $EdtUuid = [Environment]::GetEnvironmentVariable('EDT_UUID', 'User') }
+
 if (-not $EdtHost) {
     if ($NonInteractive) { throw 'EDT_HOST is missing (set env or pass -EdtHost)' }
     $EdtHost = Read-Host -Prompt 'EDT_HOST (edgetunnel Worker host, no https://)'
