@@ -14,9 +14,10 @@ PUSH_ATTEMPTS = 3
 DATA_FILES = [
     "docs/all.txt", "docs/base64.txt", "docs/best.txt", "docs/current.json", "docs/current.txt",
     "docs/dns-records.json", "docs/full.json", "docs/history.json", "docs/ip_history.json",
-    "docs/kv-manifest.json", "docs/standby.txt", "docs/state.json", "docs/top5.txt", "docs/sg.txt",
+    "docs/kv-manifest.json", "docs/standby.txt", "docs/state.json", "docs/top5.txt", "docs/jp.txt",
     "docs/de.txt", "docs/us.txt", "docs/v2ray.txt",
 ]
+LEGACY_DATA_FILES = ("docs/sg.txt",)
 
 
 def run(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
@@ -99,7 +100,25 @@ def unpushed_commits() -> int:
     return int(out.stdout.strip() or 0)
 
 
+def cleanup_legacy_outputs() -> None:
+    """移除已退役的 SG 地区产物；只在 JP 产物已生成时执行，避免误删。"""
+    if not Path("docs/jp.txt").exists():
+        return
+    for name in LEGACY_DATA_FILES:
+        path = Path(name)
+        tracked = subprocess.run(
+            ["git", "ls-files", "--error-unmatch", name],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        ).returncode == 0
+        if not tracked:
+            continue
+        if path.exists():
+            path.unlink()
+        run(["git", "add", "--", name])
+
+
 def commit_and_push(after: str | None) -> None:
+    cleanup_legacy_outputs()
     # “要不要提交”看暂存区，“要不要推送”看是否领先远端，两件事分开判断
     if git_dirty():
         run(["git", "config", "user.name", "github-actions[bot]"])

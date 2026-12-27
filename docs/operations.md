@@ -13,7 +13,7 @@ GitHub Actions workflow：
 触发方式：
 
 - 定时：`*/30 * * * *`，每 30 分钟一次（UTC）。
-- 手动：Actions 页面执行 `ProxyIP Auto Update`。SG 是否写入 DNS 由 `PROXYIP_DNS_INCLUDE_SG`（仓库变量，默认关闭）控制，手动运行时可用 `include_sg` 输入临时覆盖；IPv6 落地筛选由 `PROXYIP_IPV6_ENABLED`（仓库变量，默认关闭）控制，手动运行时可用 `ipv6` 输入临时覆盖。
+- 手动：Actions 页面执行 `ProxyIP Auto Update`。JP 是否写入 DNS 由 `PROXYIP_DNS_INCLUDE_JP`（仓库变量，默认关闭）控制，手动运行时可用 `include_jp` 输入临时覆盖；IPv6 落地筛选由 `PROXYIP_IPV6_ENABLED`（仓库变量，默认关闭）控制，手动运行时可用 `ipv6` 输入临时覆盖。
 
 主要步骤：
 
@@ -82,9 +82,9 @@ scripts/sync_dns.py
 
 要求：
 
-- 发布 2~3 条 A 记录：DE、US 各 1 条；SG 仅当 `PROXYIP_DNS_INCLUDE_SG=true`（且本轮选出了 SG）时额外发布。
+- 发布 2~3 条 A 记录：DE、US 各 1 条；JP 仅当 `PROXYIP_DNS_INCLUDE_JP=true`（且本轮选出了 JP）时额外发布。
 - 必须是 DNS-only / 灰云。
-- 内容来自 `docs/dns-records.json`；SG 关闭时仍会选出并保存在 `docs/state.json` 的 `selected_by_country`，只是不写入 DNS。
+- 内容来自 `docs/dns-records.json`；JP 关闭时仍会选出并保存在 `docs/state.json` 的 `selected_by_country`，只是不写入 DNS。
 
 ## 4. Worker 部署
 

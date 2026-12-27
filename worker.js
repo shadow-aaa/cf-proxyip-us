@@ -19,7 +19,7 @@ const TEXT_KEY_BY_PATH = {
   "/current.txt": "current_txt",
   "/standby.txt": "standby_txt",
   "/all.txt": "all_txt",
-  "/sg.txt": "sg_txt",
+  "/jp.txt": "jp_txt",
   "/de.txt": "de_txt",
   "/us.txt": "us_txt",
   "/best.txt": "best_txt",
@@ -27,7 +27,7 @@ const TEXT_KEY_BY_PATH = {
   "/v2ray.txt": "v2ray_txt",
   "/base64.txt": "base64_txt",
 };
-const COUNTRY_TEXT_PATHS = { "/sg.txt": "SG", "/de.txt": "DE", "/us.txt": "US" };
+const COUNTRY_TEXT_PATHS = { "/jp.txt": "JP", "/de.txt": "DE", "/us.txt": "US" };
 let rateRequestCount = 0;
 let cachedResult = null;
 let cachedResultAt = 0;
@@ -67,7 +67,7 @@ function cleanupRateBuckets(now = Date.now()) {
   }
 }
 
-const TEXT_PATHS = new Set(["/current.txt", "/standby.txt", "/all.txt", "/sg.txt", "/de.txt", "/us.txt", "/best.txt", "/top5.txt", "/v2ray.txt", "/base64.txt"]);
+const TEXT_PATHS = new Set(["/current.txt", "/standby.txt", "/all.txt", "/jp.txt", "/de.txt", "/us.txt", "/best.txt", "/top5.txt", "/v2ray.txt", "/base64.txt"]);
 const JSON_PATHS = new Set(["/current.json", "/state.json", "/history.json", "/full.json"]);
 const BLOCKED_UA = /(bot|spider|crawler|scrapy|python-requests|aiohttp|curl|wget|go-http-client|httpx|masscan|zgrab|nuclei|semrush|ahrefs|bytespider|petalbot|yandex|bingbot|googlebot)/i;
 
@@ -490,7 +490,7 @@ th{font-weight:600;background:#f9fafb}
 </head>
 <body>
 <h1>ProxyIP ${escapeHtml(targetLabel)} IPv4</h1>
-<p class="muted">从 zip.cm.edu.kg、CMLiussss 等多个第三方源收集候选，验证出口为 ${escapeHtml(targetLabel)} IPv4，再按 Worker 侧延迟、7 天稳定性和下载吞吐排序；DE/US 各选 1 个写入 DNS，SG 仅在开关开启时额外写入（关闭时仍会选出并保留在列表里）。</p>
+<p class="muted">从 zip.cm.edu.kg、CMLiussss 等多个第三方源收集候选，验证出口为 ${escapeHtml(targetLabel)} IPv4，再按 Worker 侧延迟、7 天稳定性和下载吞吐排序；DE/US 各选 1 个写入 DNS，JP 仅在开关开启时额外写入（关闭时仍会选出并保留在列表里）。</p>
 <p>客户端 ProxyIP 填写：<code>${escapeHtml(recordName)}</code>（不要填本页域名）</p>
 
 <div class="status-row">
@@ -519,7 +519,7 @@ th{font-weight:600;background:#f9fafb}
   <li><a href="/standby.txt">standby.txt</a></li>
   <li><a href="/top5.txt">top5.txt</a></li>
   <li><a href="/all.txt">all.txt（${escapeHtml(targetLabel)} 全部）</a></li>
-  <li><a href="/sg.txt">sg.txt（SG）</a></li>
+  <li><a href="/jp.txt">jp.txt（JP）</a></li>
   <li><a href="/de.txt">de.txt（DE）</a></li>
   <li><a href="/us.txt">us.txt（US）</a></li>
   <li><a href="/best.txt">best.txt</a></li>

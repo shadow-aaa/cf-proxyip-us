@@ -56,7 +56,7 @@ def main() -> None:
     assert_true(current in dns_ips_expected, "dns-records.json must contain the current primary IP")
     dns_countries = {str(record.get("country") or (record.get("risk") or {}).get("country") or "").upper() for record in dns_records}
     assert_true({"DE", "US"} <= dns_countries, f"dns-records.json must contain a DE and a US IP: {sorted(dns_countries)}")
-    assert_true(dns_countries <= {"DE", "US", "SG"}, f"dns-records.json contains unexpected countries: {sorted(dns_countries)}")
+    assert_true(dns_countries <= {"DE", "US", "JP"}, f"dns-records.json contains unexpected countries: {sorted(dns_countries)}")
 
     country = (current_json.get("current", {}).get("risk", {}).get("country") or "").upper()
     degraded = state.get("status") == "degraded" and int(state.get("failure_count") or 0) < int(state.get("failover_threshold") or 2)
@@ -70,7 +70,7 @@ def main() -> None:
     bad_standby = [(x.get("ip"), x.get("risk", {}).get("country")) for x in standby if (x.get("risk", {}).get("country") or "").upper() not in TARGET_COUNTRIES]
     assert_true(not bad_standby, f"standby contains non-target countries: {bad_standby[:5]}")
 
-    # DNS resolution check (multi A: DE + US, optionally SG)
+    # DNS resolution check (multi A: DE + US, optionally JP)
     expected_dns = sorted(dns_ips_expected)
     resolved: list[str] = []
     for attempt in range(1, 7):
@@ -86,8 +86,8 @@ def main() -> None:
     status, body = fetch(f"{LIST_DOMAIN}/current.txt?r={int(time.time())}", token)
     assert_true(status == 200 and body.strip() == current, f"live current.txt mismatch: {status} {body[:120]}")
 
-    # Country list endpoints: all.txt is the SG+DE+US union; sg.txt/de.txt/us.txt are per-country subsets.
-    for path, filename in (("/all.txt", "docs/all.txt"), ("/sg.txt", "docs/sg.txt"), ("/de.txt", "docs/de.txt"), ("/us.txt", "docs/us.txt")):
+    # Country list endpoints: all.txt is the JP+DE+US union; jp.txt/de.txt/us.txt are per-country subsets.
+    for path, filename in (("/all.txt", "docs/all.txt"), ("/jp.txt", "docs/jp.txt"), ("/de.txt", "docs/de.txt"), ("/us.txt", "docs/us.txt")):
         status, body = fetch(f"{LIST_DOMAIN}{path}?r={int(time.time())}", token)
         expected = [x.strip() for x in Path(filename).read_text(encoding="utf-8").splitlines() if x.strip()]
         live = [x.strip() for x in body.splitlines() if x.strip()]
@@ -123,7 +123,7 @@ def main() -> None:
     assert_true(status_noauth == 403, f"Unauthenticated request should be rejected but got HTTP {status_noauth}")
 
     # KV consistency check
-    kv_checks = [("current_txt", "docs/current.txt"), ("sg_txt", "docs/sg.txt"), ("de_txt", "docs/de.txt"), ("us_txt", "docs/us.txt")]
+    kv_checks = [("current_txt", "docs/current.txt"), ("jp_txt", "docs/jp.txt"), ("de_txt", "docs/de.txt"), ("us_txt", "docs/us.txt")]
     for key, filename in kv_checks:
         try:
             kv_value = kv_get(key)

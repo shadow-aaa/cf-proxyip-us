@@ -84,31 +84,31 @@ class BuildDatasetLogicTest(unittest.TestCase):
         self.assertLess(build_dataset.rank_key(cmliu), build_dataset.rank_key(fallback))
         self.assertGreater(cmliu["stable_score"], fallback["stable_score"])
 
-    def test_dns_representatives_keep_sg_selected_when_not_published(self) -> None:
-        sg = make_item("1.1.1.1", country="SG", colo="SIN", latency=10)
+    def test_dns_representatives_keep_jp_selected_when_not_published(self) -> None:
+        jp = make_item("1.1.1.1", country="JP", colo="NRT", latency=10)
         de_current = make_item("2.2.2.2", country="DE", colo="FRA", latency=500)
         de_fast = make_item("2.2.2.3", country="DE", colo="FRA", latency=10)
         us = make_item("3.3.3.3", country="US", colo="IAD", latency=30)
-        valid = [sg, de_current, de_fast, us]
+        valid = [jp, de_current, de_fast, us]
 
-        all_off, published_off = build_dataset.select_dns_representatives(valid, de_current, include_sg=False)
-        self.assertEqual(all_off["SG"]["ip"], "1.1.1.1")
+        all_off, published_off = build_dataset.select_dns_representatives(valid, de_current, include_jp=False)
+        self.assertEqual(all_off["JP"]["ip"], "1.1.1.1")
         self.assertEqual(published_off["DE"]["ip"], "2.2.2.2")  # 当前主 IP 沿用，不因更快的同国候选而抖动
         self.assertEqual(set(published_off), {"DE", "US"})
         self.assertEqual([r["country"] for r in build_dataset.build_dns_records(published_off, de_current)], ["DE", "US"])
 
-        all_on, published_on = build_dataset.select_dns_representatives(valid, de_current, include_sg=True)
-        self.assertEqual(all_on["SG"]["ip"], "1.1.1.1")
+        all_on, published_on = build_dataset.select_dns_representatives(valid, de_current, include_jp=True)
+        self.assertEqual(all_on["JP"]["ip"], "1.1.1.1")
         self.assertEqual([r["content"] for r in build_dataset.build_dns_records(published_on, de_current)],
                          ["2.2.2.2", "3.3.3.3", "1.1.1.1"])
 
-        _, published_us_primary = build_dataset.select_dns_representatives(valid, us, include_sg=True)
-        self.assertEqual([r["country"] for r in build_dataset.build_dns_records(published_us_primary, us)], ["US", "DE", "SG"])
+        _, published_us_primary = build_dataset.select_dns_representatives(valid, us, include_jp=True)
+        self.assertEqual([r["country"] for r in build_dataset.build_dns_records(published_us_primary, us)], ["US", "DE", "JP"])
 
     def test_degraded_current_stays_in_dns_until_failover_threshold(self) -> None:
         current = make_item("2.2.2.9", country="DE", colo="FRA")
         us = make_item("3.3.3.3", country="US", colo="IAD")
-        all_reps, published = build_dataset.select_dns_representatives([us], current, include_sg=False)
+        all_reps, published = build_dataset.select_dns_representatives([us], current, include_jp=False)
         self.assertEqual(all_reps["DE"]["ip"], "2.2.2.9")
         self.assertEqual([(r["country"], r["content"]) for r in build_dataset.build_dns_records(published, current)],
                          [("DE", "2.2.2.9"), ("US", "3.3.3.3")])
@@ -784,11 +784,11 @@ class RegressionP0Test(unittest.TestCase):
         self.assertEqual(ordered[:3], ["5.5.5.5", "8.8.8.8", "6.6.6.6"])
 
     def test_non_target_region_domains_are_detected(self) -> None:
-        self.assertEqual(build_dataset.domain_region_hint("ProxyIP.SG.CMLiussss.net"), "SG")
+        self.assertEqual(build_dataset.domain_region_hint("ProxyIP.JP.CMLiussss.net"), "JP")
         self.assertEqual(build_dataset.domain_region_hint("ProxyIP.US.CMLiussss.net"), "US")
         self.assertEqual(build_dataset.domain_region_hint("us-proxyip.bestcf.eu.cc"), "US")
         self.assertEqual(build_dataset.domain_region_hint("de-proxyip.bestcf.eu.cc"), "DE")
-        self.assertEqual(build_dataset.domain_region_hint("sg-proxyip.bestcf.eu.cc"), "SG")
+        self.assertEqual(build_dataset.domain_region_hint("jp-proxyip.bestcf.eu.cc"), "JP")
         self.assertIsNone(build_dataset.domain_region_hint("ts.hpc.tw"))
         self.assertIsNone(build_dataset.domain_region_hint("sjc.o00o.ooo"))
         domains = {
@@ -799,7 +799,7 @@ class RegressionP0Test(unittest.TestCase):
         for domain in (
             "us-proxyip.bestcf.eu.cc",
             "de-proxyip.bestcf.eu.cc",
-            "sg-proxyip.bestcf.eu.cc",
+            "jp-proxyip.bestcf.eu.cc",
             "sjc.o00o.ooo",
             "pyip.ygkkk.dpdns.org",
             "bpb.yousef.isegaro.com",
@@ -931,19 +931,19 @@ class ScrubPublishedTest(unittest.TestCase):
             "latency_ms": 100,
             "colo": "IAD",
             "probe_results": {"ipv4": {"exit": {
-                "country": "SG",
-                "colo": "SIN",
+                "country": "JP",
+                "colo": "NRT",
                 "asn": 1,
                 "botManagement": {"score": 95, "corporateProxy": False, "verifiedBot": False},
             }}},
         }
         enriched = build_dataset.enrich(item, {"sources": ["test"]})
-        self.assertEqual(enriched["colo"], "SIN")
-        self.assertEqual(enriched["risk"]["colo"], "SIN")
-        self.assertEqual(enriched["risk"]["exit_colo"], "SIN")
+        self.assertEqual(enriched["colo"], "NRT")
+        self.assertEqual(enriched["risk"]["colo"], "NRT")
+        self.assertEqual(enriched["risk"]["exit_colo"], "NRT")
         self.assertEqual(enriched["risk"]["candidate_colo"], "IAD")
 
-    def test_write_outputs_writes_sg_de_us_lists_and_dns_toggle(self) -> None:
+    def test_write_outputs_writes_jp_de_us_lists_and_dns_toggle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             docs = Path(tmp) / "docs"
             saved = {"DOCS": build_dataset.DOCS, "IP_HISTORY_PATH": build_dataset.IP_HISTORY_PATH}
@@ -955,46 +955,46 @@ class ScrubPublishedTest(unittest.TestCase):
                     setattr(build_dataset, name, value)
             self.addCleanup(restore_docs)
 
-            sg = make_item("1.1.1.1", country="SG", colo="SIN")
+            jp = make_item("1.1.1.1", country="JP", colo="NRT")
             de = make_item("2.2.2.2", country="DE", colo="FRA")
             us = make_item("3.3.3.3", country="US", colo="IAD")
             out = {
-                "valid_ips": [sg, de, us],
+                "valid_ips": [jp, de, us],
                 "summary": {"checked_at": "2026-12-24T00:00:00+00:00"},
                 "all_results": [],
             }
-            build_dataset.write_outputs(out, de, {"current_ip": "2.2.2.2"}, [], include_sg=False)
+            build_dataset.write_outputs(out, de, {"current_ip": "2.2.2.2"}, [], include_jp=False)
 
-            self.assertEqual((docs / "sg.txt").read_text(encoding="utf-8"), "1.1.1.1\n")
+            self.assertEqual((docs / "jp.txt").read_text(encoding="utf-8"), "1.1.1.1\n")
             self.assertEqual((docs / "de.txt").read_text(encoding="utf-8"), "2.2.2.2\n")
             self.assertEqual((docs / "us.txt").read_text(encoding="utf-8"), "3.3.3.3\n")
             self.assertEqual((docs / "all.txt").read_text(encoding="utf-8").splitlines(), ["1.1.1.1", "2.2.2.2", "3.3.3.3"])
             records = json.loads((docs / "dns-records.json").read_text(encoding="utf-8"))
             self.assertEqual([(r["country"], r["content"]) for r in records], [("DE", "2.2.2.2"), ("US", "3.3.3.3")])
             state = json.loads((docs / "state.json").read_text(encoding="utf-8"))
-            self.assertEqual(state["selected_by_country"], {"DE": "2.2.2.2", "US": "3.3.3.3", "SG": "1.1.1.1"})
+            self.assertEqual(state["selected_by_country"], {"DE": "2.2.2.2", "US": "3.3.3.3", "JP": "1.1.1.1"})
             self.assertEqual(state["dns_ips"], ["2.2.2.2", "3.3.3.3"])
-            self.assertFalse(state["dns_include_sg"])
+            self.assertFalse(state["dns_include_jp"])
             manifest = json.loads((docs / "kv-manifest.json").read_text(encoding="utf-8"))
-            self.assertEqual(manifest["sg_txt"], "docs/sg.txt")
+            self.assertEqual(manifest["jp_txt"], "docs/jp.txt")
             self.assertEqual(manifest["de_txt"], "docs/de.txt")
             self.assertEqual(manifest["us_txt"], "docs/us.txt")
 
-            build_dataset.write_outputs(out, de, {"current_ip": "2.2.2.2"}, [], include_sg=True)
+            build_dataset.write_outputs(out, de, {"current_ip": "2.2.2.2"}, [], include_jp=True)
             records = json.loads((docs / "dns-records.json").read_text(encoding="utf-8"))
             self.assertEqual([(r["country"], r["content"]) for r in records],
-                             [("DE", "2.2.2.2"), ("US", "3.3.3.3"), ("SG", "1.1.1.1")])
+                             [("DE", "2.2.2.2"), ("US", "3.3.3.3"), ("JP", "1.1.1.1")])
             state = json.loads((docs / "state.json").read_text(encoding="utf-8"))
-            self.assertEqual(state["selected_by_country"]["SG"], "1.1.1.1")
+            self.assertEqual(state["selected_by_country"]["JP"], "1.1.1.1")
             self.assertEqual(state["dns_ips"], ["2.2.2.2", "3.3.3.3", "1.1.1.1"])
-            self.assertTrue(state["dns_include_sg"])
+            self.assertTrue(state["dns_include_jp"])
 
 
 class E2EFilterTest(unittest.TestCase):
     def test_filter_excludes_non_ok_and_records_verdicts(self) -> None:
         items = [{"ip": "1.1.1.1"}, {"ip": "2.2.2.2"}, {"ip": "3.3.3.3"}, {"ip": "4.4.4.4"}]
         fake = {
-            "1.1.1.1": {"verdict": "OK", "sec": 1.234, "colo": "SIN"},
+            "1.1.1.1": {"verdict": "OK", "sec": 1.234, "colo": "NRT"},
             "2.2.2.2": {"verdict": "1034", "sec": 0.5, "colo": "FRA"},
             "3.3.3.3": {"verdict": "timeout", "sec": 12.0, "colo": ""},
             "4.4.4.4": {"verdict": "ws-fail", "sec": 0.1, "colo": ""},
@@ -1009,7 +1009,7 @@ class E2EFilterTest(unittest.TestCase):
             tester=lambda ip, *args: fake[ip],
         )
         self.assertEqual([x["ip"] for x in kept], ["1.1.1.1"])
-        self.assertEqual(kept[0]["e2e"], {"verdict": "OK", "latency_ms": 1234, "colo": "SIN"})
+        self.assertEqual(kept[0]["e2e"], {"verdict": "OK", "latency_ms": 1234, "colo": "NRT"})
         self.assertEqual(stats["tested"], 4)
         self.assertEqual(stats["passed"], 1)
         self.assertEqual(stats["excluded"], 3)
@@ -1020,13 +1020,13 @@ class E2EFilterTest(unittest.TestCase):
         items = [
             {"ip": "1.1.1.1", "risk": {"country": "US"}},
             {"ip": "2.2.2.2", "risk": {"country": "DE"}},
-            {"ip": "3.3.3.3", "risk": {"country": "SG"}},
+            {"ip": "3.3.3.3", "risk": {"country": "JP"}},
             {"ip": "4.4.4.4", "risk": {"country": "US"}},
         ]
         fake = {
             "1.1.1.1": {"verdict": "OK", "sec": 0.5, "colo": "IAD"},
             "2.2.2.2": {"verdict": "1034", "sec": 0.5, "colo": "FRA"},
-            "3.3.3.3": {"verdict": "OK", "sec": 0.7, "colo": "SIN"},
+            "3.3.3.3": {"verdict": "OK", "sec": 0.7, "colo": "NRT"},
             "4.4.4.4": {"verdict": "1034", "sec": 0.5, "colo": "IAD"},
         }
         kept, stats = build_dataset.filter_e2e_verified(
@@ -1037,12 +1037,12 @@ class E2EFilterTest(unittest.TestCase):
             workers=2,
             timeout=1,
             tester=lambda ip, *args: fake[ip],
-            countries={"US", "DE", "SG"},
+            countries={"US", "DE", "JP"},
         )
         self.assertEqual([x["ip"] for x in kept], ["1.1.1.1", "3.3.3.3"])
         self.assertEqual(kept[0]["e2e"], {"verdict": "OK", "latency_ms": 500, "colo": "IAD"})
-        self.assertEqual(kept[1]["e2e"], {"verdict": "OK", "latency_ms": 700, "colo": "SIN"})
-        self.assertEqual(stats["countries"], ["DE", "SG", "US"])
+        self.assertEqual(kept[1]["e2e"], {"verdict": "OK", "latency_ms": 700, "colo": "NRT"})
+        self.assertEqual(stats["countries"], ["DE", "JP", "US"])
         self.assertEqual(stats["tested"], 4)
         self.assertEqual(stats["passed"], 2)
         self.assertEqual(stats["excluded"], 2)

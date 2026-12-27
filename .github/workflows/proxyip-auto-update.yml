@@ -6,8 +6,8 @@ on:
     - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
-      include_sg:
-        description: "本次手动运行是否把 SG 写入 DNS（true/false）；留空使用仓库变量 PROXYIP_DNS_INCLUDE_SG"
+      include_jp:
+        description: "本次手动运行是否把 JP 写入 DNS（true/false）；留空使用仓库变量 PROXYIP_DNS_INCLUDE_JP"
         required: false
         default: ""
       ipv6:
@@ -32,14 +32,14 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       PROXYIP_HMAC_SECRET: ${{ secrets.PROXYIP_HMAC_SECRET }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # 部署目标：DE、US 始终各占一条 DNS A 记录；SG 始终参与选池，仅当开关为 true 时写入 DNS。
-      # 开关优先级：手动输入 > 仓库变量 Settings -> Variables -> Actions -> PROXYIP_DNS_INCLUDE_SG > false。
-      PROXYIP_TARGET_COUNTRIES: "SG,DE,US"
-      PROXYIP_PREFERRED_COLOS: "SIN,FRA,IAD"
+      # 部署目标：DE、US 始终各占一条 DNS A 记录；JP 始终参与选池，仅当开关为 true 时写入 DNS。
+      # 开关优先级：手动输入 > 仓库变量 Settings -> Variables -> Actions -> PROXYIP_DNS_INCLUDE_JP > false。
+      PROXYIP_TARGET_COUNTRIES: "JP,DE,US"
+      PROXYIP_PREFERRED_COLOS: "NRT,FRA,IAD"
       PROXYIP_RECORD_NAME: "sgde.181300.xyz"
       # 本机阶段四含客户端入口（edtIP 会变），不作为 Worker 侧排序依据。
       PROXYIP_LOCAL_PROBE_ENABLED: "0"
-      PROXYIP_DNS_INCLUDE_SG: ${{ github.event.inputs.include_sg || vars.PROXYIP_DNS_INCLUDE_SG || 'false' }}
+      PROXYIP_DNS_INCLUDE_JP: ${{ github.event.inputs.include_jp || vars.PROXYIP_DNS_INCLUDE_JP || 'false' }}
       # IPv6 落地开关：默认关闭，保持 IPv4 落地筛选不变；手动输入优先，其次仓库变量。
       PROXYIP_IPV6_ENABLED: ${{ github.event.inputs.ipv6 || vars.PROXYIP_IPV6_ENABLED || 'false' }}
     steps:
@@ -82,7 +82,7 @@ jobs:
           EDT_HOST_VALUE: ${{ secrets.EDT_HOST }}
           EDT_UUID_VALUE: ${{ secrets.EDT_UUID }}
         run: |
-          # 目标地区/记录名/SG 开关来自 job env；EDT_* 与 CHECK_APIS 在这里只传给生成步骤。
+          # 目标地区/记录名/JP 开关来自 job env；EDT_* 与 CHECK_APIS 在这里只传给生成步骤。
           EDT_HOST="$EDT_HOST_VALUE" EDT_UUID="$EDT_UUID_VALUE" EDT_TARGET="urlimage.cc" EDT_WORKERS="8" EDT_TIMEOUT="12" PROXYIP_E2E_REQUIRED="1" CHECK_APIS="$CHECK_APIS_VALUE" python3 build_dataset.py
           python3 scripts/validate_outputs.py
           # 单测固定跑默认 IPv4 落地；IPv6 分支由测试内部显式 patch，避免 job 开关影响单测。

@@ -2,9 +2,9 @@
 
 [![ProxyIP Auto Update](https://github.com/LeilaoMi/cf-proxyip-us/actions/workflows/proxyip-auto-update.yml/badge.svg)](https://github.com/LeilaoMi/cf-proxyip-us/actions/workflows/proxyip-auto-update.yml)
 
-自动维护一个**新加坡 + 德国 + 美国（SG+DE+US）混合出口池**的 Cloudflare ProxyIP：GitHub Actions 定时收集第三方 ProxyIP 候选、验证、测速排序，按地区各选出代表 IP，其中 **DE、US 各 1 个写入 DNS-only 域名 `sgde.181300.xyz`**，SG 仅在开关打开时额外写入；同时用 Worker + KV 在 `sgde-edge.1492862824.workers.dev` 分发备用池、单地区列表（`/sg.txt`、`/de.txt`、`/us.txt`）和完整报告。
+自动维护一个**日本 + 德国 + 美国（JP+DE+US）混合出口池**的 Cloudflare ProxyIP：GitHub Actions 定时收集第三方 ProxyIP 候选、验证、测速排序，按地区各选出代表 IP，其中 **DE、US 各 1 个写入 DNS-only 域名 `sgde.181300.xyz`**，JP 仅在开关打开时额外写入；同时用 Worker + KV 在 `sgde-edge.1492862824.workers.dev` 分发备用池、单地区列表（`/jp.txt`、`/de.txt`、`/us.txt`）和完整报告。
 
-> 本 fork 的部署目标：`PROXYIP_TARGET_COUNTRIES=SG,DE,US`，优先 colo `SIN,FRA,IAD`；主 IP 只在 DE/US 中 failover，SG 始终参与选池，由 `PROXYIP_DNS_INCLUDE_SG`（默认关闭）决定是否进 DNS。检测接口使用自建 `sgde-check` Worker（通过 GitHub Secret `CHECK_APIS` 配置）。
+> 本 fork 的部署目标：`PROXYIP_TARGET_COUNTRIES=JP,DE,US`，优先 colo `NRT,FRA,IAD`；主 IP 只在 DE/US 中 failover，JP 始终参与选池，由 `PROXYIP_DNS_INCLUDE_JP`（默认关闭）决定是否进 DNS。检测接口使用自建 `sgde-check` Worker（通过 GitHub Secret `CHECK_APIS` 配置）。
 
 > 本文只写机制和默认值，不写死当前 IP、候选数量或延迟。实时数据看 `/health`、`docs/` 或 Actions 日志。
 
@@ -20,7 +20,7 @@ sgde.181300.xyz
 
 | 域名 | 作用 |
 |---|---|
-| `sgde.181300.xyz` | **实际使用的 ProxyIP**。DNS-only（灰云）2~3 条 A 记录：DE、US 常在，SG 在开关 `PROXYIP_DNS_INCLUDE_SG` 打开时额外加入，TTL 300 |
+| `sgde.181300.xyz` | **实际使用的 ProxyIP**。DNS-only（灰云）2~3 条 A 记录：DE、US 常在，JP 在开关 `PROXYIP_DNS_INCLUDE_JP` 打开时额外加入，TTL 300 |
 | `sgde-edge.1492862824.workers.dev` | Worker 数据分发：首页、备用池、报告、Token。**不要**填进 ProxyIP 字段 |
 
 > ProxyIP 只在目标网站托管在 Cloudflare 上时才会被用到；访问非 CF 站点时流量直接从你的 Worker 出口发出，与本项目无关。
@@ -39,8 +39,8 @@ sgde.181300.xyz
 | `/standby.txt` | 备用池，最多 10 个，同一 ASN 最多 2 个 |
 | `/top5.txt` | 主 IP + 前 4 个备用，同一 ASN 最多 1 个 |
 | `/best.txt` | 排名前 20 |
-| `/all.txt` | 全部通过检测的 SG/DE/US 候选（按排序） |
-| `/sg.txt`、`/de.txt`、`/us.txt` | 仅 SG / 仅 DE / 仅 US 的通过检测候选 |
+| `/all.txt` | 全部通过检测的 JP/DE/US 候选（按排序） |
+| `/jp.txt`、`/de.txt`、`/us.txt` | 仅 JP / 仅 DE / 仅 US 的通过检测候选 |
 | `/v2ray.txt`、`/base64.txt` | `all.txt` 的 Base64 编码，**不是**节点订阅 |
 | `/full.json` | 完整报告（来源统计、每个 IP 的质量与测速；不含检测接口地址，发布前已剥掉记录里的 `checker` 字段） |
 | `/state.json`、`/history.json` | failover 状态、主 IP 切换历史 |
@@ -71,7 +71,7 @@ curl -H "Authorization: Bearer <TOKEN>" https://sgde-edge.1492862824.workers.dev
 ## 工作原理
 
 ```text
-GitHub Actions（cron `*/30 * * * *` UTC，也可手动触发；SG 的 DNS 开关见 `PROXYIP_DNS_INCLUDE_SG`）
+GitHub Actions（cron `*/30 * * * *` UTC，也可手动触发；JP 的 DNS 开关见 `PROXYIP_DNS_INCLUDE_JP`）
  │
  ├─ build_dataset.py
  │   ├─ ① 收集      文本源 + 域名源 + allowlist + 当前 DNS IP，剔除 Cloudflare 官方段和 denylist
@@ -79,20 +79,20 @@ GitHub Actions（cron `*/30 * * * *` UTC，也可手动触发；SG 的 DNS 开�
  │   ├─ ③ 验证      cmliu 检测接口（CHECK_APIS 依次故障转移）：落地族由国家/ASN/colo/bot score 所在出口判定
  │   │              PROXYIP_IPV6_ENABLED 默认关闭（要求 supports_ipv4）；打开时要求 supports_ipv6（IPv6 落地）
  │   │              接口自身故障的 IP 退避后低并发重测一轮；无有效 IP 且接口故障 ≥90% 时直接退出、不发布
- │   ├─ ③b 1034 限制 所有目标地区候选（SG/DE/US）经 edgetunnel Worker 做端到端访问；返回 1034、超时、握手失败等直接排除
+ │   ├─ ③b 1034 限制 所有目标地区候选（JP/DE/US）经 edgetunnel Worker 做端到端访问；返回 1034、超时、握手失败等直接排除
  │   ├─ ④ 测速排序  sgde-check Worker 侧延迟 → 7 天稳定性 → 前 30 个 CI 下载 10MB 测吞吐（本机阶段 4 默认关闭）
- │   ├─ ⑤ 过滤      只留目标国家（本 fork SG/DE/US），同一 ASN 最多 10 个（主 IP 永远保留）
+ │   ├─ ⑤ 过滤      只留目标国家（本 fork JP/DE/US），同一 ASN 最多 10 个（主 IP 永远保留）
  │   ├─ ⑥ 选主      主 IP 只在 DE/US 中选且健康就保留；主 IP 被 1034 限制排除时立即 failover，其他连续失败才 failover
  │   └─ ⑦ 输出      docs/*.txt / *.json、ip_history.json
  ├─ validate_outputs.py + unittest
  └─ scripts/auto_update.py
      ├─ wrangler deploy   每次运行都会部署（不管 worker.js 有没有改动）；放在最前，失败时线上数据不动
      ├─ sync_kv.py        Cloudflare REST API bulk 一次写 15 个 KV key，瞬时错误退避重试
-     ├─ sync_dns.py       Cloudflare REST API 同步 DE/US（+可选 SG）多条 A 记录
+     ├─ sync_dns.py       Cloudflare REST API 同步 DE/US（+可选 JP）多条 A 记录
      ├─ git commit/push docs/ 数据快照（线上一变就先提交，失败重试 3 次）
      └─ 线上验证 + audit.py
 
-Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDGE_KV（绑定 PROXYIP_KV）· DNS-only A 记录 sgde.181300.xyz（DE/US，SG 可选）
+Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDGE_KV（绑定 PROXYIP_KV）· DNS-only A 记录 sgde.181300.xyz（DE/US，JP 可选）
 ```
 
 ## 候选来源
@@ -101,15 +101,15 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 
 | 来源 | 类型 | 说明 |
 |---|---|---|
-| `zip.cm.edu.kg/all.txt` | 文本 | 只取标记 `#SG`、`#DE`、`#US`、端口 443 的行，候选主力 |
+| `zip.cm.edu.kg/all.txt` | 文本 | 只取标记 `#JP`、`#DE`、`#US`、端口 443 的行，候选主力 |
 | `ipdb.api.030101.xyz/?type=proxy` | 文本 | 纯 IPv4 列表，无地区标记、默认端口 443；全部进入候选，由检测接口判定地区 |
-| `ProxyIP.US.CMLiussss.net` | 域名 A 记录 | 带 US 地区提示 |
-| `ProxyIP.{JP,HK,KR,SE,NL,FI,GB}.CMLiussss.net` | 域名 | 地区不在 `PROXYIP_TARGET_COUNTRIES` 内时**直接跳过**，不占检测预算（US/SG/DE 已是目标地区） |
-| `us-proxyip.bestcf.eu.cc`、`de-proxyip.bestcf.eu.cc`、`sg-proxyip.bestcf.eu.cc` | 域名 A 记录 | 从主机名前缀得到 US / DE / SG 地区提示；每个域名可能返回多条 A 记录 |
+| `ProxyIP.{US,JP,DE}.CMLiussss.net` | 域名 A 记录 | 带 US / JP / DE 地区提示 |
+| `ProxyIP.{HK,KR,SE,NL,FI,GB}.CMLiussss.net` | 域名 | 地区不在 `PROXYIP_TARGET_COUNTRIES` 内时**直接跳过**，不占检测预算 |
+| `us-proxyip.bestcf.eu.cc`、`de-proxyip.bestcf.eu.cc`、`jp-proxyip.bestcf.eu.cc` | 域名 A 记录 | 从主机名前缀得到 US / DE / JP 地区提示；每个域名可能返回多条 A 记录 |
 | `sjc.o00o.ooo`、`pyip.ygkkk.dpdns.org`、`bpb.yousef.isegaro.com`、`ip.111000.de5.net` | 域名 A 记录 | 没有地区提示；当前 `pyip.ygkkk.dpdns.org` 解析到 Cloudflare 官方 IP，会被过滤 |
 | `cdn.xn--b6gac.eu.org`、`cdn-all.xn--b6gac.eu.org` | 域名 | 没有地区信息 |
 | `edgetunnel.anycast.eu.org`、`ts.hpc.tw`、`bestproxy.onecf.eu.org` | 域名 | 保留在配置里，但近期没有 A 记录，`full.json` 的来源统计会记 `no A record` |
-| `allowlist.txt` / `denylist.txt` | 手动 | 临时加入 / 排除，格式 `1.2.3.4`、`1.2.3.4:443`、`1.2.3.4:443#SG` |
+| `allowlist.txt` / `denylist.txt` | 手动 | 临时加入 / 排除，格式 `1.2.3.4`、`1.2.3.4:443`、`1.2.3.4:443#JP` |
 | 当前 DNS 主 IP | 自动 | 永远加入候选，保证主 IP 每轮都被检测 |
 
 每个来源的条数、接受数和错误都记录在 `full.json` 的 `summary.sources`。
@@ -120,7 +120,7 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
 
 1. 当前主 IP
 2. 近 8 次检测内成功过的 IP（来自 `docs/ip_history.json`）
-3. 带目标地区提示的 IP（`#SG` / `#DE` / `#US` 或 `ProxyIP.SG.*` / `ProxyIP.DE.*` / `ProxyIP.US.*` / `us-proxyip.*` / `de-proxyip.*` / `sg-proxyip.*`）
+3. 带目标地区提示的 IP（`#JP` / `#DE` / `#US` 或 `ProxyIP.JP.*` / `ProxyIP.DE.*` / `ProxyIP.US.*` / `us-proxyip.*` / `de-proxyip.*` / `jp-proxyip.*`）
 4. 其余按 `sha256(UTC日期|IP)` 排序：每天换一批，几天内能把整个池子轮一遍
 
 > 2026-10 之前是按 IP 字符串排序后截断，每轮都会固定丢掉 `216.x` 之后约 30% 的地址段。
@@ -133,7 +133,7 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
   - `api.090227.xyz` 已于 2026-11-06 改为 Snippets，同样不可用，已移除。
 - 每个候选调用 `<CHECK_API>?proxyip=<ip>`（并发 24，单次超时 35 秒，每个接口最多试 2 次），默认读取 `probe_results.ipv4.exit`；`PROXYIP_IPV6_ENABLED=1` 时读取 `probe_results.ipv6.exit`，并以此为风险、地区、ASN、colo 和 Cloudflare bot management 字段。
 - **接口故障转移**：网络 / HTTP 错误，或返回 `connect() is not available` 这类接口自身故障时，换下一个接口；候选本身不通（如 connection refused）不换。
-- **1034 端到端限制（所有目标地区）**：通过 cmliu 检测的 **目标地区候选（SG/DE/US）**都要经 edgetunnel Worker 走一次真实 VLESS + WebSocket 访问目标站点（默认 `urlimage.cc`）；返回 `error code: 1034`、超时、握手失败等非正常响应的候选直接排除出候选池和所有输出。主 IP 被排除会立即触发 failover（不等连续失败阈值）；若所有被测目标候选都被排除，流程直接中止，线上数据保持不变。
+- **1034 端到端限制（所有目标地区）**：通过 cmliu 检测的 **目标地区候选（JP/DE/US）**都要经 edgetunnel Worker 走一次真实 VLESS + WebSocket 访问目标站点（默认 `urlimage.cc`）；返回 `error code: 1034`、超时、握手失败等非正常响应的候选直接排除出候选池和所有输出。主 IP 被排除会立即触发 failover（不等连续失败阈值）；若所有被测目标候选都被排除，流程直接中止，线上数据保持不变。
 - **退避重试**：第一轮仍是接口故障的 IP，等 `CHECKER_RETRY_DELAY_S`（30 秒）后用 `CHECKER_RETRY_WORKERS`（6）并发再测一轮。重试轮总时长不超过 `CHECKER_RETRY_BUDGET_S`（300 秒），且必须在脚本启动后 `CHECKER_RETRY_CUTOFF_S`（1200 秒）内结束；每次请求、响应体读取和直连探测都受这个截止时间约束，没测完的 IP 保留第一轮结果。
 - **错误样本**：接口故障按「接口: 错误」分组打印前 5 条。样本只记录每个 IP 最终停下的那个接口，前面接口的错误会被覆盖（含 HTTP 状态码和响应体前 200 字节，重试轮不读响应体），直接在 Actions 日志里定位。
 - **故障保护**：没有任何有效 IP 且 ≥90% 结果是接口故障时，脚本以 `all ProxyIP checkers look broken` 退出，不发布空列表，线上数据保持不变。
@@ -270,13 +270,13 @@ python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state 
 
 - **不会主动升级**：主 IP 只要过主 IP 门槛，即使排名已经掉到中游、前面有快得多的候选，也不会切换。
 - 按实际调度间隔，一个失效的主 IP 通常要等两轮才会被换掉。客户端可以用 `/standby.txt` 自己做兜底。
-- DNS 发布 **DE、US 各 1 条 A 记录**；SG 仍会每轮选出并保存在 `state.selected_by_country`、`sg.txt` 中，但只有 `PROXYIP_DNS_INCLUDE_SG` 打开时才写入 DNS。备用池仍只通过 Worker 分发。
+- DNS 发布 **DE、US 各 1 条 A 记录**；JP 仍会每轮选出并保存在 `state.selected_by_country`、`jp.txt` 中，但只有 `PROXYIP_DNS_INCLUDE_JP` 打开时才写入 DNS。备用池仍只通过 Worker 分发。
 
 ## 自动化与部署
 
 `.github/workflows/proxyip-auto-update.yml`，job 超时 45 分钟，`concurrency` 不并发。
 
-- **设计**：每 30 分钟一次（GitHub UI 里的 `*/30 * * * *` UTC）；可用仓库变量 `PROXYIP_DNS_INCLUDE_SG` 切换 SG 是否进 DNS，或手动运行 workflow 时用 `include_sg` 输入临时覆盖。
+- **设计**：每 30 分钟一次（GitHub UI 里的 `*/30 * * * *` UTC）；可用仓库变量 `PROXYIP_DNS_INCLUDE_JP` 切换 JP 是否进 DNS，或手动运行 workflow 时用 `include_jp` 输入临时覆盖。
 - **实际**：GitHub 的定时任务经常延迟或被跳过，实测平均约 6–7 小时一轮，最长超过 10 小时。急用时去 Actions 页面手动 *Run workflow*。
 - 合并到 `main` **不会**触发运行（没有 push 触发器），新代码在下一次运行时生效。
 - 每次运行顺序：语法检查 → `build_dataset.py` → 校验 + 单元测试 → `auto_update.py`（`wrangler deploy` → 同步 KV → 同步 DNS → 按白名单提交并推送 `docs/`（失败重试 3 次）→ 线上验证 → `audit.py`）。
@@ -285,12 +285,12 @@ python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state 
 - **PR 检查**（`.github/workflows/ci.yml`，PR 和 main）：语法检查、单元测试、`npm ci`、`wrangler deploy --dry-run`，不需要 secret。Dependabot 升级 wrangler 或 Actions 的 PR 也会经过它；`security.yml` 另跑 gitleaks、semgrep、zizmor、dependency-review、ruff、basedpyright。
 - 一轮通常 5–10 分钟，测速约经第三方代理下载 300MB。
 
-### SG 是否写入 DNS 的开关
+### JP 是否写入 DNS 的开关
 
-- DE、US 始终各写入 1 条 A 记录；SG 每轮仍会选出，保存在 `docs/sg.txt`、`docs/state.json` 的 `selected_by_country.SG` 和 KV 的 `sg_txt` 中，只有开关打开时才额外写入 DNS。
-- 默认关闭：`PROXYIP_DNS_INCLUDE_SG` 未设置或为 `false` 时，`sgde.181300.xyz` 通常解析为 2 个 IP（DE、US）；打开后解析为 3 个 IP（DE、US、SG，前提是当轮有有效 SG 候选）。
-- 切换方式：GitHub 仓库 `Settings → Secrets and variables → Actions → Variables` 新增/修改变量 `PROXYIP_DNS_INCLUDE_SG` 为 `true` 或 `false`，下一轮生效；也可在 Actions 页面手动运行 `ProxyIP Auto Update` 时填 `include_sg` 输入临时覆盖（优先级：手动输入 > 仓库变量 > false）。
-- 每次同步会按开关结果对齐 Cloudflare 里的全部 A 记录：打开时创建 SG 记录，关闭时删除已有 SG 记录；当前主 IP 始终是 DE/US 之一，并始终包含在 DNS 里。
+- DE、US 始终各写入 1 条 A 记录；JP 每轮仍会选出，保存在 `docs/jp.txt`、`docs/state.json` 的 `selected_by_country.JP` 和 KV 的 `jp_txt` 中，只有开关打开时才额外写入 DNS。
+- 默认关闭：`PROXYIP_DNS_INCLUDE_JP` 未设置或为 `false` 时，`sgde.181300.xyz` 通常解析为 2 个 IP（DE、US）；打开后解析为 3 个 IP（DE、US、JP，前提是当轮有有效 JP 候选）。
+- 切换方式：GitHub 仓库 `Settings → Secrets and variables → Actions → Variables` 新增/修改变量 `PROXYIP_DNS_INCLUDE_JP` 为 `true` 或 `false`，下一轮生效；也可在 Actions 页面手动运行 `ProxyIP Auto Update` 时填 `include_jp` 输入临时覆盖（优先级：手动输入 > 仓库变量 > false）。
+- 每次同步会按开关结果对齐 Cloudflare 里的全部 A 记录：打开时创建 JP 记录，关闭时删除已有 JP 记录；当前主 IP 始终是 DE/US 之一，并始终包含在 DNS 里。
 
 ## 配置
 
@@ -318,7 +318,7 @@ python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state 
 
 `CLOUDFLARE_ACCOUNT_ID` 作为普通环境变量写在 workflow 里，它不是密钥。
 
-**KV key**（`docs/kv-manifest.json`）：`result_json`、`current_json`、`current_txt`、`standby_txt`、`top5_txt`、`all_txt`、`sg_txt`、`de_txt`、`us_txt`、`best_txt`、`base64_txt`、`v2ray_txt`、`history_json`、`ip_history_json`、`state_json`。Worker 实际只读前面的文本 key 和 `result_json`，后 3 个是备份。
+**KV key**（`docs/kv-manifest.json`）：`result_json`、`current_json`、`current_txt`、`standby_txt`、`top5_txt`、`all_txt`、`jp_txt`、`de_txt`、`us_txt`、`best_txt`、`base64_txt`、`v2ray_txt`、`history_json`、`ip_history_json`、`state_json`。Worker 实际只读前面的文本 key 和 `result_json`，后 3 个是备份。
 
 ## 环境变量
 
@@ -329,7 +329,7 @@ python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state 
 | `PROXYIP_TARGET_COUNTRIES` | `US` | 目标出口国家，可用逗号分隔 |
 | `PROXYIP_PREFERRED_COLOS` | `IAD` | 同等风险下优先的 Cloudflare colo |
 | `PROXYIP_RECORD_NAME` | `proxyip.leilaomi.cc.cd` | DNS-only A 记录名 |
-| `PROXYIP_DNS_INCLUDE_SG` | `false`（关闭） | 设为 `true`/`1` 时把 SG 也写入 DNS A 记录；关闭时 SG 仍会选出并保留在 `sg.txt`、`state.selected_by_country`，但不进 DNS。GitHub 部署时用同名仓库变量，手动触发时可用 `include_sg` 输入覆盖 |
+| `PROXYIP_DNS_INCLUDE_JP` | `false`（关闭） | 设为 `true`/`1` 时把 JP 也写入 DNS A 记录；关闭时 JP 仍会选出并保留在 `jp.txt`、`state.selected_by_country`，但不进 DNS。GitHub 部署时用同名仓库变量，手动触发时可用 `include_jp` 输入覆盖 |
 | `PROXYIP_MAX_WORKERS` | `24` | 候选验证并发数 |
 | `PROXYIP_CHECK_TIMEOUT` | `35` | 单个候选检测超时，单位秒 |
 | `CHECK_APIS` | `https://check.proxyip.cmliussss.net/check,https://api.check.proxyip.cmliussss.net/check` | 检测接口列表，逗号分隔，按顺序故障转移 |

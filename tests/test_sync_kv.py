@@ -136,11 +136,12 @@ class BuildBulkEntriesTest(unittest.TestCase):
         manifest = json.loads(
             Path("docs/kv-manifest.json").read_text(encoding="utf-8")
         )
+        optional_key = "jp_txt" if Path("docs/jp.txt").exists() else "sg_txt"
         self.assertEqual(
             list(manifest),
             [
                 "result_json", "current_json", "current_txt", "standby_txt",
-                "top5_txt", "all_txt", "sg_txt", "de_txt", "us_txt", "best_txt", "base64_txt",
+                "top5_txt", "all_txt", optional_key, "de_txt", "us_txt", "best_txt", "base64_txt",
                 "v2ray_txt", "history_json", "ip_history_json", "state_json",
             ],
         )

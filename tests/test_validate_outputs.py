@@ -25,7 +25,10 @@ class ValidateOutputsTest(unittest.TestCase):
         record_label = str(dns_record.get("name") or "").split(".")[0]
         if record_label:
             env["PROXYIP_RECORD_NAME"] = f"{record_label}.example.com"
-        env["PROXYIP_DNS_INCLUDE_SG"] = "true" if state.get("dns_include_sg") else "false"
+        if "dns_include_jp" in state:
+            env["PROXYIP_DNS_INCLUDE_JP"] = "true" if state.get("dns_include_jp") else "false"
+        else:
+            env["PROXYIP_DNS_INCLUDE_SG"] = "true" if state.get("dns_include_sg") else "false"
 
         result = subprocess.run(
             [sys.executable, "scripts/validate_outputs.py"],

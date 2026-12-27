@@ -17,8 +17,8 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 SOURCES = [
-    {"name": "zip.cm.edu.kg/all.txt", "url": "https://zip.cm.edu.kg/all.txt", "countries": {"SG", "DE", "US"}, "ports": {443}},
-    # Plain IPv4 list without region tags: no country filter here, the checker decides SG/DE/US later.
+    {"name": "zip.cm.edu.kg/all.txt", "url": "https://zip.cm.edu.kg/all.txt", "countries": {"JP", "DE", "US"}, "ports": {443}},
+    # Plain IPv4 list without region tags: no country filter here, the checker decides JP/DE/US later.
     {"name": "ipdb.api.030101.xyz/proxy", "url": "https://ipdb.api.030101.xyz/?type=proxy", "ports": {443}},
 ]
 
@@ -27,7 +27,6 @@ PROXYIP_DOMAIN_SOURCES = [
         "name": "cmliussss-region-proxyip",
         "domains": [
             "ProxyIP.US.CMLiussss.net",
-            "ProxyIP.SG.CMLiussss.net",
             "ProxyIP.JP.CMLiussss.net",
             "ProxyIP.HK.CMLiussss.net",
             "ProxyIP.KR.CMLiussss.net",
@@ -46,10 +45,10 @@ PROXYIP_DOMAIN_SOURCES = [
             "cdn.xn--b6gac.eu.org",
             "cdn-all.xn--b6gac.eu.org",
             "bestproxy.onecf.eu.org",
-            # us-/de-/sg- 前缀由 domain_region_hint 提取为对应地区提示。
+            # us-/de-/jp- 前缀由 domain_region_hint 提取为对应地区提示。
             "us-proxyip.bestcf.eu.cc",
             "de-proxyip.bestcf.eu.cc",
-            "sg-proxyip.bestcf.eu.cc",
+            "jp-proxyip.bestcf.eu.cc",
             "sjc.o00o.ooo",
             "pyip.ygkkk.dpdns.org",
             "bpb.yousef.isegaro.com",
@@ -111,14 +110,14 @@ TARGET_COUNTRIES = {x.strip().upper() for x in os.environ.get("PROXYIP_TARGET_CO
 # IPv6 落地开关：关闭时按 IPv4 落地筛选（原有行为）；打开时要求 cmliu 的
 # supports_ipv6=true，即候选能走 IPv6 落地。候选入口地址族不参与该开关。
 IPV6_ENABLED = os.environ.get("PROXYIP_IPV6_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
-# 1034 端到端限制覆盖所有目标地区候选（工作流为 SG/DE/US）；目标列表为空时测试全部地区。
+# 1034 端到端限制覆盖所有目标地区候选（工作流为 JP/DE/US）；目标列表为空时测试全部地区。
 E2E_COUNTRIES = set(TARGET_COUNTRIES) if TARGET_COUNTRIES else None
 PREFERRED_COLOS = [x.strip().upper() for x in os.environ.get("PROXYIP_PREFERRED_COLOS", "IAD").split(",") if x.strip()]
 RECORD_NAME = os.environ.get("PROXYIP_RECORD_NAME", "proxyip.leilaomi.cc.cd")
-# DNS A 记录：DE/US 每个国家各取一个代表；SG 仍然选出来，但仅在开关打开时写进 DNS。
+# DNS A 记录：DE/US 每个国家各取一个代表；JP 仍然选出来，但仅在开关打开时写进 DNS。
 DNS_ALWAYS_COUNTRIES = ("DE", "US")
-DNS_OPTIONAL_COUNTRIES = ("SG",)
-DNS_INCLUDE_SG = os.environ.get("PROXYIP_DNS_INCLUDE_SG", "").strip().lower() in {"1", "true", "yes", "on"}
+DNS_OPTIONAL_COUNTRIES = ("JP",)
+DNS_INCLUDE_JP = os.environ.get("PROXYIP_DNS_INCLUDE_JP", "").strip().lower() in {"1", "true", "yes", "on"}
 PRIMARY_COUNTRIES = set(DNS_ALWAYS_COUNTRIES)
 BEST_COUNT = 20
 STANDBY_COUNT = 10
@@ -1917,15 +1916,15 @@ def item_country(item: dict | None) -> str:
 
 
 def select_dns_representatives(
-    valid: list[dict], current: dict, include_sg: bool | None = None,
+    valid: list[dict], current: dict, include_jp: bool | None = None,
 ) -> tuple[dict[str, dict], dict[str, dict]]:
     """按国家选出 DNS 代表。
 
-    返回 (all_reps, published_reps)：all_reps 始终包含 SG（如果存在 SG 候选），
-    published_reps 只在 include_sg 打开时包含 SG；DE/US 始终发布。
+    返回 (all_reps, published_reps)：all_reps 始终包含 JP（如果存在 JP 候选），
+    published_reps 只在 include_jp 打开时包含 JP；DE/US 始终发布。
     当前主 IP 所属国家优先沿用主 IP，保持 DNS 记录稳定。
     """
-    include_sg = DNS_INCLUDE_SG if include_sg is None else include_sg
+    include_jp = DNS_INCLUDE_JP if include_jp is None else include_jp
     current_ip = (current or {}).get("ip")
     current_country = item_country(current)
     all_reps: dict[str, dict] = {}
@@ -1939,13 +1938,13 @@ def select_dns_representatives(
         elif pool:
             all_reps[country] = pool[0]
     published = {c: all_reps[c] for c in DNS_ALWAYS_COUNTRIES if c in all_reps}
-    if include_sg and "SG" in all_reps:
-        published["SG"] = all_reps["SG"]
+    if include_jp and "JP" in all_reps:
+        published["JP"] = all_reps["JP"]
     return all_reps, published
 
 
 def build_dns_records(published: dict[str, dict], current: dict | None) -> list[dict]:
-    """由已发布代表生成 dns-records.json；主 IP 所在国家排第一，其余按 DE/US/SG。"""
+    """由已发布代表生成 dns-records.json；主 IP 所在国家排第一，其余按 DE/US/JP。"""
     order: list[str] = []
     current_country = item_country(current)
     current_ip = (current or {}).get("ip")
@@ -2242,31 +2241,31 @@ def _checker_label(api) -> str:
 
 
 def write_outputs(out: dict, current: dict, state: dict, history: list[dict], throughput_by_ip: dict | None = None,
-                  include_sg: bool | None = None) -> None:
+                  include_jp: bool | None = None) -> None:
     DOCS.mkdir(exist_ok=True)
-    include_sg = DNS_INCLUDE_SG if include_sg is None else include_sg
+    include_jp = DNS_INCLUDE_JP if include_jp is None else include_jp
     valid = out["valid_ips"]
     ips = [x["ip"] for x in valid]
     countries = {
-        "SG": [x["ip"] for x in valid if item_country(x) == "SG"],
+        "JP": [x["ip"] for x in valid if item_country(x) == "JP"],
         "DE": [x["ip"] for x in valid if item_country(x) == "DE"],
         "US": [x["ip"] for x in valid if item_country(x) == "US"],
     }
-    all_reps, published_reps = select_dns_representatives(valid, current, include_sg)
+    all_reps, published_reps = select_dns_representatives(valid, current, include_jp)
     records = build_dns_records(published_reps, current)
     published_state = {
         **state,
         "selected_by_country": {country: item["ip"] for country, item in all_reps.items()},
         "dns_ips": [record["content"] for record in records],
         "dns_countries": [record["country"] for record in records],
-        "dns_include_sg": include_sg,
+        "dns_include_jp": include_jp,
     }
     standby = diverse_candidates(valid, current, STANDBY_COUNT, STANDBY_MAX_PER_ASN)
     recommended_top5 = [current] + diverse_candidates(valid, current, 4, TOP5_MAX_PER_ASN)
     top5 = [x["ip"] for x in recommended_top5 if x.get("ip")]
 
     (DOCS / "all.txt").write_text("\n".join(ips) + ("\n" if ips else ""), encoding="utf-8")
-    (DOCS / "sg.txt").write_text("\n".join(countries["SG"]) + ("\n" if countries["SG"] else ""), encoding="utf-8")
+    (DOCS / "jp.txt").write_text("\n".join(countries["JP"]) + ("\n" if countries["JP"] else ""), encoding="utf-8")
     (DOCS / "de.txt").write_text("\n".join(countries["DE"]) + ("\n" if countries["DE"] else ""), encoding="utf-8")
     (DOCS / "us.txt").write_text("\n".join(countries["US"]) + ("\n" if countries["US"] else ""), encoding="utf-8")
     (DOCS / "best.txt").write_text("\n".join(ips[:BEST_COUNT]) + ("\n" if ips else ""), encoding="utf-8")
@@ -2295,7 +2294,7 @@ def write_outputs(out: dict, current: dict, state: dict, history: list[dict], th
         "standby_txt": "docs/standby.txt",
         "top5_txt": "docs/top5.txt",
         "all_txt": "docs/all.txt",
-        "sg_txt": "docs/sg.txt",
+        "jp_txt": "docs/jp.txt",
         "de_txt": "docs/de.txt",
         "us_txt": "docs/us.txt",
         "best_txt": "docs/best.txt",
@@ -2655,9 +2654,9 @@ def main() -> None:
             "primary_countries": sorted(PRIMARY_COUNTRIES),
             "dns_always_countries": list(DNS_ALWAYS_COUNTRIES),
             "dns_optional_countries": list(DNS_OPTIONAL_COUNTRIES),
-            "dns_include_sg": DNS_INCLUDE_SG,
+            "dns_include_jp": DNS_INCLUDE_JP,
             "preferred_colos": PREFERRED_COLOS,
-            "selection_policy": "primary is one stable IP from DE/US that is always published to DNS; DE and US each get one DNS A record; SG is always selected/stored but only written to DNS when PROXYIP_DNS_INCLUDE_SG is enabled",
+            "selection_policy": "primary is one stable IP from DE/US that is always published to DNS; DE and US each get one DNS A record; JP is always selected/stored but only written to DNS when PROXYIP_DNS_INCLUDE_JP is enabled",
             "ranking": "Worker-side priority: quality gate first (bot score >= min, target region, no corporateProxy/verifiedBot, third-party verification, Worker-side latency <= max, jitter <= max, enough CI probe samples, 7d success rate), then effective latency = sgde-check Worker-side connect+TLS+HTTP latency + jitter weight + stability penalty + transfer time of a fixed payload; local Stage 4 overlay is disabled by default",
             "latency_metric": "primary: sgde-check Worker-side probe_results.<landing_family>.connect_ms + tls_ms + http_ms in ms (excludes client -> Worker edtIP path); runner TCP+TLS P50 is kept as rtt_p50_ms/jitter/gate fallback; measured CI download throughput folded in as transfer time",
             "worker_side_latency": {
