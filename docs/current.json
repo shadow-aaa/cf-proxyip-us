@@ -1,18 +1,18 @@
 {
   "current": {
     "ip": "81.95.4.189",
-    "latency_ms": 687,
-    "rtt_p50_ms": 318,
-    "rtt_jitter_ms": 20,
+    "latency_ms": 665,
+    "rtt_p50_ms": 307,
+    "rtt_jitter_ms": 5,
     "rtt_samples": 3,
     "rtt_ok": true,
-    "worker_latency_ms": 687,
-    "api_latency_ms": 920,
-    "api_connect_ms": 150,
-    "api_tls_ms": 217,
-    "api_http_ms": 320,
-    "throughput_mbps": 6.977,
-    "eff_throughput_mbps": 6.977,
+    "worker_latency_ms": 665,
+    "api_latency_ms": 755,
+    "api_connect_ms": 152,
+    "api_tls_ms": 163,
+    "api_http_ms": 350,
+    "throughput_mbps": 7.061,
+    "eff_throughput_mbps": 7.061,
     "throughput_source": "measured",
     "local_rtt_p50_ms": null,
     "local_e2e": null,
@@ -23,25 +23,28 @@
       "check_count": 56,
       "success_rate_7d": 1.0,
       "effective_success_rate": 1.0,
-      "avg_latency_ms_recent": 262.25,
+      "avg_latency_ms_recent": 269.12,
       "gate_ok": true,
       "cold_start": false
     },
     "e2e": {
       "verdict": "OK",
-      "latency_ms": 962,
+      "latency_ms": 1808,
       "colo": "FRA"
     },
     "portRemote": 443,
     "colo": "FRA",
     "sources": [
+      "community-proxyip-domains",
       "current_dns",
       "zip.cm.edu.kg/all.txt"
     ],
-    "source_domains": [],
-    "source_type": null,
-    "source_count": 2,
-    "stable_score": 997770,
+    "source_domains": [
+      "bpb.yousef.isegaro.com"
+    ],
+    "source_type": "domain_proxyip",
+    "source_count": 3,
+    "stable_score": 997840,
     "verification_method": "cmliu",
     "selection_reason": "kept_current_ip_still_healthy",
     "risk": {
@@ -54,9 +57,9 @@
       "exit_ip": "81.95.4.187",
       "country": "DE",
       "city": "Nuremberg",
-      "candidate_colo": "SJC",
+      "candidate_colo": "SEA",
       "exit_colo": "FRA",
-      "penalty": 2229.9038268596814
+      "penalty": 2160.024784024926
     }
   },
   "state": {
@@ -65,8 +68,8 @@
     "failure_count": 0,
     "first_selected_at": "2026-12-24T06:52:47.561187+00:00",
     "last_switch_at": "2026-12-24T06:52:47.561187+00:00",
-    "last_success_at": "2026-12-27T02:11:34.108260+00:00",
-    "last_checked_at": "2026-12-27T02:11:34.108260+00:00",
+    "last_success_at": "2026-12-27T02:51:31.026102+00:00",
+    "last_checked_at": "2026-12-27T02:51:31.026102+00:00",
     "last_error": null,
     "failover_threshold": 2,
     "previous_ip": "45.142.106.5",
@@ -77,12 +80,12 @@
     "switch_cooldown_hours": 6,
     "selected_by_country": {
       "DE": "81.95.4.189",
-      "US": "23.95.88.103",
+      "US": "192.3.251.89",
       "SG": "43.156.116.194"
     },
     "dns_ips": [
       "81.95.4.189",
-      "23.95.88.103"
+      "192.3.251.89"
     ],
     "dns_countries": [
       "DE",
