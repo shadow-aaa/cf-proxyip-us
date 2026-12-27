@@ -10,7 +10,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 1462.1527102467135,
+      "penalty": 1418.303346527528,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 201011,
@@ -22,14 +22,14 @@
       "exit_colo": "FRA",
       "colo": "FRA"
     },
-    "latency_ms": 490,
+    "latency_ms": 471,
     "port": 443,
     "selection_reason": "kept_current_ip_still_healthy"
   },
   {
     "type": "A",
     "name": "sgde",
-    "content": "20.106.211.232",
+    "content": "179.253.243.114",
     "proxied": false,
     "ttl": 300,
     "country": "US",
@@ -37,19 +37,19 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 735.7660174456729,
+      "penalty": 13173.623962040332,
       "grade": "low",
       "verification_method": "cmliu",
-      "asn": 8075,
-      "as_organization": "Microsoft Corporation",
-      "exit_ip": "20.106.211.232",
+      "asn": 2914,
+      "as_organization": "NeoFiber Communications Inc.",
+      "exit_ip": "198.65.25.171",
       "country": "US",
-      "city": "Dulles Town Center",
+      "city": "Los Angeles",
       "candidate_colo": "IAD",
-      "exit_colo": "IAD",
-      "colo": "IAD"
+      "exit_colo": "LAX",
+      "colo": "LAX"
     },
-    "latency_ms": 91,
+    "latency_ms": 327,
     "port": 443,
     "selection_reason": "best_us_representative"
   }
