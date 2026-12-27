@@ -431,7 +431,8 @@ function renderHome(result, url, env = {}) {
   const freshnessMin = checkedAt !== "unknown" ? Math.round((Date.now() - new Date(checkedAt).getTime()) / 60000) : null;
   const asnSet = new Set(valid.map(i => i.risk?.asn).filter(Boolean));
   const sourceCount = s.source_count || s.sources?.length || 1;
-  const avgLatency = valid.length > 0 ? Math.round(valid.reduce((sum, v) => sum + (v.latency_ms ?? 0), 0) / valid.length) : null;
+  const workerLatencies = valid.map(v => (Number.isFinite(v.worker_latency_ms) ? v.worker_latency_ms : null)).filter(v => v !== null);
+  const avgLatency = workerLatencies.length > 0 ? Math.round(workerLatencies.reduce((sum, v) => sum + v, 0) / workerLatencies.length) : null;
   const targetRaw = env.PROXYIP_TARGET_COUNTRIES || (Array.isArray(s.target_countries) ? s.target_countries.join(",") : "");
   const targetCountries = String(targetRaw).split(",").map(c => c.trim().toUpperCase()).filter(Boolean);
   const targetLabel = targetCountries.length ? targetCountries.join("/") : "Multi-region";
@@ -445,7 +446,8 @@ function renderHome(result, url, env = {}) {
     const risk = item.risk || {};
     const country = String(risk.country || "").toUpperCase();
     const exitColo = risk.exit_colo || risk.colo || item.colo || "";
-    return `<tr><td>${i + 1}</td><td><code>${escapeHtml(item.ip)}</code></td><td>${escapeHtml(item.portRemote || 443)}</td><td>${escapeHtml(country)}</td><td>${escapeHtml(exitColo)}</td><td>${escapeHtml(item.latency_ms ?? "")}</td></tr>`;
+    const workerLatency = Number.isFinite(item.worker_latency_ms) ? item.worker_latency_ms : null;
+    return `<tr><td>${i + 1}</td><td><code>${escapeHtml(item.ip)}</code></td><td>${escapeHtml(item.portRemote || 443)}</td><td>${escapeHtml(country)}</td><td>${escapeHtml(exitColo)}</td><td>${workerLatency != null ? escapeHtml(workerLatency) : "—"}</td></tr>`;
   }).join("");
 
   return `<!doctype html>
@@ -488,7 +490,7 @@ th{font-weight:600;background:#f9fafb}
 </head>
 <body>
 <h1>ProxyIP ${escapeHtml(targetLabel)} IPv4</h1>
-<p class="muted">从 zip.cm.edu.kg、CMLiussss 等多个第三方源收集候选，验证出口为 ${escapeHtml(targetLabel)} IPv4，再按 RTT、7 天稳定性和下载吞吐排序；DE/US 各选 1 个写入 DNS，SG 仅在开关开启时额外写入（关闭时仍会选出并保留在列表里）。</p>
+<p class="muted">从 zip.cm.edu.kg、CMLiussss 等多个第三方源收集候选，验证出口为 ${escapeHtml(targetLabel)} IPv4，再按 Worker 侧延迟、7 天稳定性和下载吞吐排序；DE/US 各选 1 个写入 DNS，SG 仅在开关开启时额外写入（关闭时仍会选出并保留在列表里）。</p>
 <p>客户端 ProxyIP 填写：<code>${escapeHtml(recordName)}</code>（不要填本页域名）</p>
 
 <div class="status-row">
@@ -498,7 +500,7 @@ th{font-weight:600;background:#f9fafb}
   <span class="status-chip info">备用数: <b>${standbyCount}</b></span>
   <span class="status-chip info">ASN 分散: <b>${asnSet.size}</b></span>
   <span class="status-chip info">数据源: <b>${sourceCount}</b></span>
-  <span class="status-chip info">平均延迟: <b>${avgLatency != null ? escapeHtml(avgLatency) : "N/A"}</b></span>
+  <span class="status-chip info">平均 Worker 延迟: <b>${avgLatency != null ? escapeHtml(avgLatency) : "N/A"}</b></span>
 </div>
 <p class="muted">上次更新: ${escapeHtml(checkedAt)}${freshnessMin !== null ? ` (${freshnessMin}m ago)` : ''}${freshnessMin !== null && freshnessMin > STALE_WARN_MS / 60000 ? ' ⚠️ 数据已超过 6 小时' : ''}</p>
 
@@ -536,7 +538,7 @@ th{font-weight:600;background:#f9fafb}
 
 <h2>IP 列表（前 30）</h2>
 <table>
-<thead><tr><th>#</th><th>IP</th><th>Port</th><th>地区</th><th>出口 Colo</th><th>Latency</th></tr></thead>
+<thead><tr><th>#</th><th>IP</th><th>Port</th><th>地区</th><th>出口 Colo</th><th>Worker 延迟 (ms)</th></tr></thead>
 <tbody>${rows}</tbody>
 </table>
 

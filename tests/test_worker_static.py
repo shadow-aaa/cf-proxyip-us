@@ -39,6 +39,12 @@ class WorkerStaticTest(unittest.TestCase):
         self.assertIn("function copyDnsIps()", WORKER)
         self.assertIn("function copyTextWithFallback(text, done)", WORKER)
 
+    def test_homepage_latency_column_uses_worker_side_latency(self) -> None:
+        self.assertIn("Worker 延迟 (ms)", WORKER)
+        self.assertIn("item.worker_latency_ms", WORKER)
+        self.assertIn("平均 Worker 延迟", WORKER)
+        self.assertNotIn('escapeHtml(item.latency_ms ?? "")', WORKER)
+
     def test_access_cookie_is_signed_and_parsed_exactly(self) -> None:
         self.assertNotIn('ACCESS_VALUE', WORKER)
         self.assertNotIn('.includes(`${ACCESS_COOKIE}=', WORKER)
