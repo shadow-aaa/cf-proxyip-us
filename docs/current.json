@@ -1,18 +1,18 @@
 {
   "current": {
     "ip": "81.95.4.189",
-    "latency_ms": 507,
-    "rtt_p50_ms": 215,
-    "rtt_jitter_ms": 2,
+    "latency_ms": 476,
+    "rtt_p50_ms": 204,
+    "rtt_jitter_ms": 8,
     "rtt_samples": 3,
     "rtt_ok": true,
-    "worker_latency_ms": 507,
-    "api_latency_ms": 585,
-    "api_connect_ms": 100,
-    "api_tls_ms": 135,
-    "api_http_ms": 272,
-    "throughput_mbps": 11.146,
-    "eff_throughput_mbps": 11.146,
+    "worker_latency_ms": 476,
+    "api_latency_ms": 563,
+    "api_connect_ms": 99,
+    "api_tls_ms": 119,
+    "api_http_ms": 258,
+    "throughput_mbps": 11.233,
+    "eff_throughput_mbps": 11.233,
     "throughput_source": "measured",
     "local_rtt_p50_ms": null,
     "local_e2e": null,
@@ -23,13 +23,13 @@
       "check_count": 56,
       "success_rate_7d": 1.0,
       "effective_success_rate": 1.0,
-      "avg_latency_ms_recent": 285.62,
+      "avg_latency_ms_recent": 276.38,
       "gate_ok": true,
       "cold_start": false
     },
     "e2e": {
       "verdict": "OK",
-      "latency_ms": 614,
+      "latency_ms": 1688,
       "colo": "FRA"
     },
     "portRemote": 443,
@@ -41,7 +41,7 @@
     "source_domains": [],
     "source_type": null,
     "source_count": 2,
-    "stable_score": 998548,
+    "stable_score": 998575,
     "verification_method": "cmliu",
     "selection_reason": "kept_current_ip_still_healthy",
     "risk": {
@@ -56,7 +56,7 @@
       "city": "Nuremberg",
       "candidate_colo": "IAD",
       "exit_colo": "FRA",
-      "penalty": 1451.7643997846762
+      "penalty": 1425.47814475207
     }
   },
   "state": {
@@ -65,8 +65,8 @@
     "failure_count": 0,
     "first_selected_at": "2026-12-24T06:52:47.561187+00:00",
     "last_switch_at": "2026-12-24T06:52:47.561187+00:00",
-    "last_success_at": "2026-12-27T13:12:00.828025+00:00",
-    "last_checked_at": "2026-12-27T13:12:00.828025+00:00",
+    "last_success_at": "2026-12-27T13:41:42.118873+00:00",
+    "last_checked_at": "2026-12-27T13:41:42.118873+00:00",
     "last_error": null,
     "failover_threshold": 2,
     "previous_ip": "45.142.106.5",
