@@ -10,7 +10,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 2160.024784024926,
+      "penalty": 2169.5540464063383,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 201011,
@@ -22,14 +22,14 @@
       "exit_colo": "FRA",
       "colo": "FRA"
     },
-    "latency_ms": 665,
+    "latency_ms": 662,
     "port": 443,
     "selection_reason": "kept_current_ip_still_healthy"
   },
   {
     "type": "A",
     "name": "sgde",
-    "content": "192.3.251.89",
+    "content": "96.8.121.29",
     "proxied": false,
     "ttl": 300,
     "country": "US",
@@ -37,19 +37,19 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 823.9473005172315,
+      "penalty": 814.3005798085011,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 36352,
       "as_organization": "RackNerd LLC",
-      "exit_ip": "192.3.251.89",
+      "exit_ip": "96.8.121.29",
       "country": "US",
       "city": "Seattle",
       "candidate_colo": "SEA",
       "exit_colo": "SEA",
       "colo": "SEA"
     },
-    "latency_ms": 74,
+    "latency_ms": 82,
     "port": 443,
     "selection_reason": "best_us_representative"
   }
