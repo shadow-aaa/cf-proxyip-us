@@ -78,8 +78,9 @@ jobs:
           # 再以 CHECK_APIS="$CHECK_APIS_VALUE" 只赋给 build_dataset.py 这一行；
           # 既防 $(...) 注入，测试步骤也不继承 CHECK_APIS。
           CHECK_APIS_VALUE: ${{ secrets.CHECK_APIS != '' && secrets.CHECK_APIS || 'https://check.proxyip.cmliussss.net/check,https://api.check.proxyip.cmliussss.net/check' }}
-          # 候选的 1034 端到端限制需要运营商 edgetunnel Worker 的地址和 UUID，两者只从 Secrets 注入。
-          EDT_HOST_VALUE: ${{ secrets.EDT_HOST }}
+          # 候选的 1034 端到端限制需要 edgetunnel Worker 的地址和 UUID。
+          # edgetunnel 已由 unban Worker 替代，host 固定在 workflow；UUID 只从 Secrets 注入，不得写进仓库。
+          EDT_HOST_VALUE: "unban.181300.xyz"
           EDT_UUID_VALUE: ${{ secrets.EDT_UUID }}
         run: |
           # 目标地区/记录名/JP 开关来自 job env；EDT_* 与 CHECK_APIS 在这里只传给生成步骤。

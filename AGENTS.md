@@ -46,7 +46,7 @@
 - KV 同步：`scripts/sync_kv.py` 通过 Cloudflare REST API 写入 KV。
 - DNS 同步：`scripts/sync_dns.py` 通过 Cloudflare REST API 同步 DNS-only A 记录；`docs/dns-records.json` 为 DE、US，外加开关 `PROXYIP_DNS_INCLUDE_JP=true` 时的 JP，共 2~3 条。
 - Worker 部署：`wrangler deploy`。
-- GitHub Actions：`.github/workflows/proxyip-auto-update.yml`，cron `*/30 * * * *` UTC，job 超时 45 分钟；部署目标 `PROXYIP_TARGET_COUNTRIES=JP,DE,US`、`PROXYIP_PREFERRED_COLOS=NRT,FRA,IAD`；JP DNS 开关来自手动输入 `include_jp`、仓库变量 `PROXYIP_DNS_INCLUDE_JP`，默认关闭；IPv6 落地开关来自手动输入 `ipv6`、仓库变量 `PROXYIP_IPV6_ENABLED`，默认关闭。job env 带 `PROXYIP_SKIP_GENERATE=1` 用于最后同步步骤。
+- GitHub Actions：`.github/workflows/proxyip-auto-update.yml`，cron `*/30 * * * *` UTC，job 超时 45 分钟；部署目标 `PROXYIP_TARGET_COUNTRIES=JP,DE,US`、`PROXYIP_PREFERRED_COLOS=NRT,FRA,IAD`；JP DNS 开关来自手动输入 `include_jp`、仓库变量 `PROXYIP_DNS_INCLUDE_JP`，默认关闭；IPv6 落地开关来自手动输入 `ipv6`、仓库变量 `PROXYIP_IPV6_ENABLED`，默认关闭。job env 带 `PROXYIP_SKIP_GENERATE=1` 用于最后同步步骤。E2E 的 edgetunnel Worker 固定为 `unban.181300.xyz`（workflow env `EDT_HOST_VALUE`），`EDT_UUID` 仅从 GitHub Secret 注入。
 
 KV 同步不再使用 `wrangler kv key put`，避免 CI 中 Wrangler 额外请求 `/memberships`、`/accounts` 时因 token 权限组合导致认证失败。排障见 README「排障指南」。
 
@@ -114,6 +114,7 @@ GitHub Actions 需要：
 - `CLOUDFLARE_ACCOUNT_ID`：Cloudflare Account ID，workflow env 明文传入即可。
 - `CLOUDFLARE_API_TOKEN`：GitHub Secret，不得明文提交。
 - `PROXYIP_HMAC_SECRET`：GitHub Secret，不得明文提交。
+- `EDT_UUID`：GitHub Secret，edgetunnel Worker `unban.181300.xyz` 的 VLESS UUID，不得明文提交。
 - `GITHUB_TOKEN`：GitHub Actions 内置。
 
 Cloudflare Worker 需要：

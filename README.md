@@ -133,7 +133,7 @@ Cloudflare：Worker sgde-edge（只读 KV 分发，不做扫描）· KV SGDE_EDG
   - `api.090227.xyz` 已于 2026-11-06 改为 Snippets，同样不可用，已移除。
 - 每个候选调用 `<CHECK_API>?proxyip=<ip>`（并发 24，单次超时 35 秒，每个接口最多试 2 次），默认读取 `probe_results.ipv4.exit`；`PROXYIP_IPV6_ENABLED=1` 时读取 `probe_results.ipv6.exit`，并以此为风险、地区、ASN、colo 和 Cloudflare bot management 字段。
 - **接口故障转移**：网络 / HTTP 错误，或返回 `connect() is not available` 这类接口自身故障时，换下一个接口；候选本身不通（如 connection refused）不换。
-- **1034 端到端限制（所有目标地区）**：通过 cmliu 检测的 **目标地区候选（JP/DE/US）**都要经 edgetunnel Worker 走一次真实 VLESS + WebSocket 访问目标站点（默认 `urlimage.cc`）；返回 `error code: 1034`、超时、握手失败等非正常响应的候选直接排除出候选池和所有输出。主 IP 被排除会立即触发 failover（不等连续失败阈值）；若所有被测目标候选都被排除，流程直接中止，线上数据保持不变。
+- **1034 端到端限制（所有目标地区）**：通过 cmliu 检测的 **目标地区候选（JP/DE/US）**都要经 edgetunnel Worker（CI 使用 `unban.181300.xyz`）走一次真实 VLESS + WebSocket 访问目标站点（默认 `urlimage.cc`）；返回 `error code: 1034`、超时、握手失败等非正常响应的候选直接排除出候选池和所有输出。主 IP 被排除会立即触发 failover（不等连续失败阈值）；若所有被测目标候选都被排除，流程直接中止，线上数据保持不变。
 - **退避重试**：第一轮仍是接口故障的 IP，等 `CHECKER_RETRY_DELAY_S`（30 秒）后用 `CHECKER_RETRY_WORKERS`（6）并发再测一轮。重试轮总时长不超过 `CHECKER_RETRY_BUDGET_S`（300 秒），且必须在脚本启动后 `CHECKER_RETRY_CUTOFF_S`（1200 秒）内结束；每次请求、响应体读取和直连探测都受这个截止时间约束，没测完的 IP 保留第一轮结果。
 - **错误样本**：接口故障按「接口: 错误」分组打印前 5 条。样本只记录每个 IP 最终停下的那个接口，前面接口的错误会被覆盖（含 HTTP 状态码和响应体前 200 字节，重试轮不读响应体），直接在 Actions 日志里定位。
 - **故障保护**：没有任何有效 IP 且 ≥90% 结果是接口故障时，脚本以 `all ProxyIP checkers look broken` 退出，不发布空列表，线上数据保持不变。
@@ -213,7 +213,7 @@ Worker 侧延迟 = probe_results.<landing_family>.connect_ms + tls_ms + http_ms
 - 脚本支持 `-Socks5 <host:port>`（或 `PROXYIP_LOCAL_SOCKS5`）经 Clash 的混合端口/SOCKS5 出站；不传则直连 Worker。目标、IPv6 开关默认跟随当前 `docs/full.json`，`-Ipv6` / `-Ipv4` 可覆盖。
 
 ```powershell
-# 在仓库根目录执行；缺少的 EDT_HOST / EDT_UUID 会提示输入
+# 在仓库根目录执行；缺少的 EDT_UUID 会提示输入，EDT_HOST 默认 unban.181300.xyz
 powershell -ExecutionPolicy Bypass -File .\scripts\local_stage4.ps1
 # 经 Clash: mixed-port 7890 时
 powershell -ExecutionPolicy Bypass -File .\scripts\local_stage4.ps1 -Socks5 127.0.0.1:7890
@@ -296,10 +296,11 @@ python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state 
 
 | 项 | 值 / 位置 |
 |---|---|
-| Worker 名 | `cf-proxyip-us`（`wrangler.toml`，`workers_dev=false`） |
-| 自定义域名 `list.leilaomi.cc.cd` | 在 Cloudflare 控制台绑定，**不在** `wrangler.toml` 里 |
+| Worker 名 | `sgde-edge`（`wrangler.toml`，`workers_dev=true`） |
+| 数据分发域名 | `sgde-edge.1492862824.workers.dev`（无自定义域） |
 | KV binding | `PROXYIP_KV`（namespace id 在 `wrangler.toml`） |
-| Zone / 记录 | `PROXYIP_ZONE_NAME=leilaomi.cc.cd`、`PROXYIP_RECORD_NAME=proxyip.leilaomi.cc.cd` |
+| Zone / 记录 | `PROXYIP_ZONE_NAME=181300.xyz`、`PROXYIP_RECORD_NAME=sgde.181300.xyz` |
+| E2E edgetunnel Worker | `unban.181300.xyz`（`proxyip-auto-update.yml` 的 `EDT_HOST_VALUE`） |
 
 **GitHub Secrets**
 
@@ -307,8 +308,7 @@ python3 build_dataset.py          # 只写 docs/probe_local.json，不碰 state 
 |---|---|
 | `CLOUDFLARE_API_TOKEN` | KV / DNS REST API + `wrangler deploy`。需要的权限：Workers Scripts 编辑、Workers KV 编辑、Zone DNS 编辑 |
 | `PROXYIP_HMAC_SECRET` | CI 生成 Token 做线上验证 |
-| `EDT_HOST` | 1034 端到端限制使用的 edgetunnel Worker 域名（所有目标地区候选） |
-| `EDT_UUID` | 该 edgetunnel Worker 的 VLESS UUID；仅作为 Secret 注入生成步骤 |
+| `EDT_UUID` | `unban.181300.xyz` 这个 edgetunnel Worker 的 VLESS UUID；仅作为 Secret 注入生成步骤 |
 
 **Worker Secret**
 

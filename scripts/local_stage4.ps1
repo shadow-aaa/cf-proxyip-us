@@ -1,5 +1,5 @@
 param(
-    [string]$EdtHost = '',
+    [string]$EdtHost = $(if ($env:EDT_HOST) { $env:EDT_HOST } else { 'unban.181300.xyz' }),
     [string]$EdtUuid = '',
     [string]$Target = $(if ($env:EDT_TARGET) { $env:EDT_TARGET } else { 'urlimage.cc' }),
     [switch]$Ipv6,
