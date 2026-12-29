@@ -1,18 +1,18 @@
 {
   "current": {
     "ip": "81.95.4.189",
-    "latency_ms": 956,
-    "rtt_p50_ms": 339,
-    "rtt_jitter_ms": 3,
+    "latency_ms": 750,
+    "rtt_p50_ms": 291,
+    "rtt_jitter_ms": 21,
     "rtt_samples": 3,
     "rtt_ok": true,
-    "worker_latency_ms": 956,
-    "api_latency_ms": 1097,
-    "api_connect_ms": 378,
-    "api_tls_ms": 181,
-    "api_http_ms": 397,
-    "throughput_mbps": 5.872,
-    "eff_throughput_mbps": 5.872,
+    "worker_latency_ms": 750,
+    "api_latency_ms": 878,
+    "api_connect_ms": 160,
+    "api_tls_ms": 212,
+    "api_http_ms": 378,
+    "throughput_mbps": 7.57,
+    "eff_throughput_mbps": 7.57,
     "throughput_source": "measured",
     "local_rtt_p50_ms": null,
     "local_e2e": null,
@@ -23,13 +23,13 @@
       "check_count": 56,
       "success_rate_7d": 1.0,
       "effective_success_rate": 1.0,
-      "avg_latency_ms_recent": 281.88,
+      "avg_latency_ms_recent": 298.75,
       "gate_ok": true,
       "cold_start": false
     },
     "e2e": {
       "verdict": "OK",
-      "latency_ms": 1957,
+      "latency_ms": 878,
       "colo": "FRA"
     },
     "portRemote": 443,
@@ -41,7 +41,7 @@
     "source_domains": [],
     "source_type": null,
     "source_count": 2,
-    "stable_score": 997252,
+    "stable_score": 997823,
     "verification_method": "cmliu",
     "selection_reason": "kept_current_ip_still_healthy",
     "risk": {
@@ -54,9 +54,9 @@
       "exit_ip": "81.95.4.187",
       "country": "DE",
       "city": "Nuremberg",
-      "candidate_colo": "PDX",
+      "candidate_colo": "LAX",
       "exit_colo": "FRA",
-      "penalty": 2747.7220708446866
+      "penalty": 2177.173051519155
     }
   },
   "state": {
@@ -65,8 +65,8 @@
     "failure_count": 0,
     "first_selected_at": "2026-12-24T06:52:47.561187+00:00",
     "last_switch_at": "2026-12-24T06:52:47.561187+00:00",
-    "last_success_at": "2026-12-29T17:00:41.127985+00:00",
-    "last_checked_at": "2026-12-29T17:00:41.127985+00:00",
+    "last_success_at": "2026-12-29T22:37:08.235351+00:00",
+    "last_checked_at": "2026-12-29T22:37:08.235351+00:00",
     "last_error": null,
     "failover_threshold": 2,
     "previous_ip": "45.142.106.5",
