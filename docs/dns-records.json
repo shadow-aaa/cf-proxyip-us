@@ -10,7 +10,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 2166.8778061949415,
+      "penalty": 1738.8401630551384,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 201011,
@@ -18,11 +18,11 @@
       "exit_ip": "81.95.4.187",
       "country": "DE",
       "city": "Nuremberg",
-      "candidate_colo": "SEA",
+      "candidate_colo": "MSP",
       "exit_colo": "FRA",
       "colo": "FRA"
     },
-    "latency_ms": 663,
+    "latency_ms": 582,
     "port": 443,
     "selection_reason": "kept_current_ip_still_healthy"
   },
@@ -37,7 +37,7 @@
       "cf_bot_score": 99,
       "corporate_proxy": false,
       "verified_bot": false,
-      "penalty": 11811.156756756756,
+      "penalty": 9390.778523489933,
       "grade": "low",
       "verification_method": "cmliu",
       "asn": 2914,
@@ -45,11 +45,11 @@
       "exit_ip": "198.65.25.171",
       "country": "US",
       "city": "Los Angeles",
-      "candidate_colo": "SEA",
+      "candidate_colo": "MSP",
       "exit_colo": "LAX",
       "colo": "LAX"
     },
-    "latency_ms": 198,
+    "latency_ms": 334,
     "port": 443,
     "selection_reason": "best_us_representative"
   }
